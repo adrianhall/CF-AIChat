@@ -7,7 +7,9 @@
   "scripts": {
     "build": "run-s build:*",
     "build:app": "vite build",
-    "check": "run-p check:*",
+    "check": "run-s check:static check:test",
+    "check:static": "run-p check:typecheck check:eslint check:prettier",
+    "check:test": "vitest run --coverage",
     "check:typecheck": "tsc --noEmit",
     "check:eslint": "eslint src/",
     "check:prettier": "prettier --check src/",
@@ -16,8 +18,14 @@
     "predeploy:infra": "node scripts/validate-infra.mjs",
     "deploy:infra": "dotenv -- terraform -chdir=infra apply -auto-approve",
     "postdeploy:infra": "run-s generate:wrangler-config scripts:sync-routes",
-    "deploy:worker": "run-s build:app deploy:worker-only",
+    "deploy:worker": "run-s db:migrate:remote build:app deploy:worker-only",
     "deploy:worker-only": "dotenv -- wrangler deploy",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply aichat-db --local",
+    "db:migrate:remote": "dotenv -- wrangler d1 migrations apply aichat-db --remote",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "format": "run-p format:*",
     "format:infra": "dotenv -- terraform -chdir=infra fmt",
     "format:worker": "prettier -w src/api src/app",
@@ -31,13 +39,16 @@
   "packageManager": "pnpm@10.33.2",
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.33.2",
+    "@cloudflare/vitest-pool-workers": "^0.15.0",
     "@cloudflare/workers-types": "^4.20260426.1",
     "@eslint/js": "^9.39.4",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
+    "@vitest/coverage-istanbul": "^4.1.5",
     "dotenv": "^16.6.1",
     "dotenv-cli": "^11.0.0",
+    "drizzle-kit": "^0.31.10",
     "eslint": "^9.39.4",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -49,11 +60,14 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.59.1",
     "vite": "^8.0.10",
+    "vitest": "^4.1.5",
     "wrangler": "^4.85.0"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.2",
     "hono": "^4.12.15",
     "react": "^19.2.5",
-    "react-dom": "^19.2.5"
+    "react-dom": "^19.2.5",
+    "ulidx": "^2.4.1"
   }
 }

@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "aichat-test",
+  "compatibility_date": "2026-04-28",
+  "main": "src/worker.ts",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_name": "aichat-db-test",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "AI_GATEWAY_NAME": "test-aigw"
+  }
+}

@@ -6,7 +6,7 @@ import globals from "globals";
 
 export default tseslint.config(
   // Global ignores — only lint src/
-  { ignores: ["dist/", "node_modules/", "scripts/", "lib/", "infra/", "*.mjs"] },
+  { ignores: ["dist/", "node_modules/", "scripts/", "lib/", "infra/", "test/", "migrations/", "*.mjs"] },
 
   // Base recommended rules
   js.configs.recommended,

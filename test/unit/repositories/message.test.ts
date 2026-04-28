@@ -1,0 +1,160 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { env } from "cloudflare:test";
+import { createDb } from "../../../src/db";
+import { ChatRepository } from "../../../src/repositories/chat";
+import { MessageRepository } from "../../../src/repositories/message";
+import { generateUlid, ANONYMOUS_USER_ID } from "../../../src/lib/ulid";
+import { chats, messages } from "../../../src/db/schema";
+
+describe("MessageRepository", () => {
+  let chatId: string;
+
+  function getDb() {
+    return createDb(env.DB);
+  }
+
+  function getMessageRepo() {
+    return new MessageRepository(getDb());
+  }
+
+  function getChatRepo() {
+    return new ChatRepository(getDb());
+  }
+
+  beforeEach(async () => {
+    const db = getDb();
+    await db.delete(messages);
+    await db.delete(chats);
+
+    // Create a chat for tests
+    chatId = generateUlid();
+    await getChatRepo().create({
+      id: chatId,
+      userId: ANONYMOUS_USER_ID,
+    });
+  });
+
+  describe("create", () => {
+    it("creates a user message", async () => {
+      const repo = getMessageRepo();
+      const msg = await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "user",
+        content: "Hello",
+      });
+
+      expect(msg.role).toBe("user");
+      expect(msg.content).toBe("Hello");
+      expect(msg.chatId).toBe(chatId);
+      expect(msg.tokensIn).toBeNull();
+      expect(msg.tokensOut).toBeNull();
+      expect(msg.cost).toBeNull();
+    });
+
+    it("creates an assistant message with metadata", async () => {
+      const repo = getMessageRepo();
+      const msg = await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "assistant",
+        content: "Lorem ipsum",
+        tokensIn: 10,
+        tokensOut: 20,
+        cost: 0.00011,
+      });
+
+      expect(msg.role).toBe("assistant");
+      expect(msg.tokensIn).toBe(10);
+      expect(msg.tokensOut).toBe(20);
+      expect(msg.cost).toBeCloseTo(0.00011, 5);
+    });
+  });
+
+  describe("findById", () => {
+    it("returns a message by chatId and messageId", async () => {
+      const repo = getMessageRepo();
+      const created = await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "user",
+        content: "Find me",
+      });
+
+      const found = await repo.findById(chatId, created.id);
+      expect(found).toBeDefined();
+      expect(found!.content).toBe("Find me");
+    });
+
+    it("returns undefined for wrong chatId", async () => {
+      const repo = getMessageRepo();
+      const created = await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "user",
+        content: "Wrong chat",
+      });
+
+      const found = await repo.findById("wrongchat", created.id);
+      expect(found).toBeUndefined();
+    });
+
+    it("returns undefined for non-existent messageId", async () => {
+      const repo = getMessageRepo();
+      const found = await repo.findById(chatId, "nonexistent");
+      expect(found).toBeUndefined();
+    });
+  });
+
+  describe("list", () => {
+    it("returns paginated messages ordered by created_at asc", async () => {
+      const repo = getMessageRepo();
+      for (let i = 0; i < 3; i++) {
+        await repo.create({
+          id: generateUlid(),
+          chatId,
+          role: i % 2 === 0 ? "user" : "assistant",
+          content: `Message ${i}`,
+        });
+      }
+
+      const result = await repo.list({ chatId, page: 1 });
+      expect(result.data).toHaveLength(3);
+      expect(result.total).toBe(3);
+    });
+
+    it("returns empty list for chat with no messages", async () => {
+      const repo = getMessageRepo();
+      const result = await repo.list({ chatId, page: 1 });
+      expect(result.data).toHaveLength(0);
+      expect(result.total).toBe(0);
+    });
+  });
+
+  describe("countByChatId", () => {
+    it("returns 0 for no messages", async () => {
+      const repo = getMessageRepo();
+      const count = await repo.countByChatId(chatId);
+      expect(count).toBe(0);
+    });
+
+    it("returns correct count", async () => {
+      const repo = getMessageRepo();
+      await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "user",
+        content: "msg 1",
+      });
+      await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "assistant",
+        content: "msg 2",
+      });
+
+      const count = await repo.countByChatId(chatId);
+      expect(count).toBe(2);
+    });
+  });
+});

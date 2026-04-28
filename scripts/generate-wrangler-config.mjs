@@ -65,6 +65,7 @@ function main() {
 
   config.d1_databases[0].database_id = outputs.d1_database.value.id;
   config.d1_databases[0].database_name = outputs.d1_database.value.name;
+  // migrations_dir is preserved from the template (no replacement needed)
 
   config.vars.AI_GATEWAY_NAME = outputs.ai_gateway.value.id;
 

@@ -29,7 +29,8 @@
     {
       "binding": "DB",
       "database_id": "PLACEHOLDER",
-      "database_name": "PLACEHOLDER"
+      "database_name": "PLACEHOLDER",
+      "migrations_dir": "migrations"
     }
   ],
 
