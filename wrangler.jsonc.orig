@@ -34,9 +34,9 @@
     "binding": "AI"
   },
 
-  // Environment variables — AI_GATEWAY_ID replaced from Terraform output (ai_gateway).
+  // Environment variables — AI_GATEWAY_NAME replaced from Terraform output (ai_gateway).
   "vars": {
-    "AI_GATEWAY_ID": "PLACEHOLDER"
+    "AI_GATEWAY_NAME": "PLACEHOLDER"
   },
 
   // Observability

@@ -14,6 +14,6 @@ interface Env {
   DB: D1Database;
   /** Workers AI binding */
   AI: Ai;
-  /** AI Gateway identifier (env var) */
-  AI_GATEWAY_ID: string;
+  /** AI Gateway name for use with env.AI.gateway(name) */
+  AI_GATEWAY_NAME: string;
 }

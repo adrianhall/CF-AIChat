@@ -66,7 +66,7 @@ function main() {
   config.d1_databases[0].database_id = outputs.d1_database.value.id;
   config.d1_databases[0].database_name = outputs.d1_database.value.name;
 
-  config.vars.AI_GATEWAY_ID = outputs.ai_gateway.value.id;
+  config.vars.AI_GATEWAY_NAME = outputs.ai_gateway.value.id;
 
   // ── Write result ─────────────────────────────────────────────
   const outPath = path.join(projectRoot, "wrangler.jsonc");
