@@ -75,10 +75,10 @@ describe("UsageProvider", () => {
 
     act(() => {
       ctx!.loadFromMessages("chat-1", [
-        { tokensIn: null, tokensOut: null, cost: null },
-        { tokensIn: 10, tokensOut: 20, cost: 0.001 },
-        { tokensIn: null, tokensOut: null, cost: null },
-        { tokensIn: 30, tokensOut: 40, cost: 0.002 },
+        { id: "msg-1", tokensIn: null, tokensOut: null, cost: null },
+        { id: "msg-2", tokensIn: 10, tokensOut: 20, cost: 0.001 },
+        { id: "msg-3", tokensIn: null, tokensOut: null, cost: null },
+        { id: "msg-4", tokensIn: 30, tokensOut: 40, cost: 0.002 },
       ]);
     });
 

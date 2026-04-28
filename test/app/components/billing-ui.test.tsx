@@ -83,7 +83,7 @@ function StatsLoader({
     <div>
       <button
         data-testid="load-btn"
-        onClick={() => loadFromMessages("test-chat", [{ tokensIn, tokensOut, cost }])}
+        onClick={() => loadFromMessages("test-chat", [{ id: "msg-1", tokensIn, tokensOut, cost }])}
       >
         Load
       </button>

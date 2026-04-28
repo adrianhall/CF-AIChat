@@ -235,9 +235,27 @@ export const MessageInfoBadge: FC<{ tokensIn: number; tokensOut: number; cost: n
   );
 };
 
-const ChatMessage: FC = () => {
-  const { latestUsage } = useUsage();
+/**
+ * Resolve usage data for the current assistant message.
+ * Checks the usage map by message ID first (for loaded history), then
+ * falls back to latestUsage for the most recent streamed message.
+ */
+function useMessageUsage() {
+  const messageId = useAuiState((s) => s.message.id);
+  const isLast = useAuiState((s) => s.message.isLast);
+  const { getUsageByMessageId, latestUsage } = useUsage();
 
+  // History messages are keyed by their API message ID
+  const stored = getUsageByMessageId(messageId);
+  if (stored) return stored;
+
+  // For the last message (just streamed), use the latest streaming data
+  if (isLast && latestUsage) return latestUsage;
+
+  return null;
+}
+
+const ChatMessage: FC = () => {
   return (
     <MessagePrimitive.Root className="group/message relative mx-auto mb-4 flex w-full max-w-3xl flex-col pb-0.5">
       <AuiIf condition={(s) => s.message.role === "user"}>
@@ -259,39 +277,45 @@ const ChatMessage: FC = () => {
       </AuiIf>
 
       <AuiIf condition={(s) => s.message.role === "assistant"}>
-        <div className="flex items-start gap-3">
-          <CloudflareIcon className="mt-1 h-5 w-8 shrink-0 text-[#f6821f]" />
-          <div className="min-w-0 flex-1">
-            <div className="prose prose-sm dark:prose-invert break-words text-[var(--color-text)] prose-li:my-1 prose-ol:my-1 prose-p:my-2 prose-ul:my-1">
-              <MessagePrimitive.Parts components={{ Text: MessageText }} />
-            </div>
-            <ActionBarPrimitive.Root className="-ml-2 mt-2 flex items-center gap-0.5 opacity-0 transition-opacity duration-300 group-focus-within/message:opacity-100 group-hover/message:opacity-100">
-              <ActionBarPrimitive.FeedbackPositive className={actionBtnClass}>
-                <ThumbsUp width={14} height={14} />
-              </ActionBarPrimitive.FeedbackPositive>
-              <ActionBarPrimitive.FeedbackNegative className={actionBtnClass}>
-                <ThumbsDown width={14} height={14} />
-              </ActionBarPrimitive.FeedbackNegative>
-              <ActionBarPrimitive.Reload className={actionBtnClass}>
-                <ReloadIcon width={14} height={14} />
-              </ActionBarPrimitive.Reload>
-              <ActionBarPrimitive.Copy className={actionBtnClass}>
-                <CopyIcon width={14} height={14} />
-              </ActionBarPrimitive.Copy>
-              <AuiIf condition={(s) => s.message.isLast}>
-                {latestUsage && (
-                  <MessageInfoBadge
-                    tokensIn={latestUsage.tokensIn}
-                    tokensOut={latestUsage.tokensOut}
-                    cost={latestUsage.cost}
-                  />
-                )}
-              </AuiIf>
-            </ActionBarPrimitive.Root>
-          </div>
-        </div>
+        <AssistantMessageContent />
       </AuiIf>
     </MessagePrimitive.Root>
+  );
+};
+
+const AssistantMessageContent: FC = () => {
+  const usage = useMessageUsage();
+
+  return (
+    <div className="flex items-start gap-3">
+      <CloudflareIcon className="mt-1 h-5 w-8 shrink-0 text-[#f6821f]" />
+      <div className="min-w-0 flex-1">
+        <div className="prose prose-sm dark:prose-invert break-words text-[var(--color-text)] prose-li:my-1 prose-ol:my-1 prose-p:my-2 prose-ul:my-1">
+          <MessagePrimitive.Parts components={{ Text: MessageText }} />
+        </div>
+        <ActionBarPrimitive.Root className="-ml-2 mt-2 flex items-center gap-0.5 opacity-0 transition-opacity duration-300 group-focus-within/message:opacity-100 group-hover/message:opacity-100">
+          <ActionBarPrimitive.FeedbackPositive className={actionBtnClass}>
+            <ThumbsUp width={14} height={14} />
+          </ActionBarPrimitive.FeedbackPositive>
+          <ActionBarPrimitive.FeedbackNegative className={actionBtnClass}>
+            <ThumbsDown width={14} height={14} />
+          </ActionBarPrimitive.FeedbackNegative>
+          <ActionBarPrimitive.Reload className={actionBtnClass}>
+            <ReloadIcon width={14} height={14} />
+          </ActionBarPrimitive.Reload>
+          <ActionBarPrimitive.Copy className={actionBtnClass}>
+            <CopyIcon width={14} height={14} />
+          </ActionBarPrimitive.Copy>
+          {usage && (
+            <MessageInfoBadge
+              tokensIn={usage.tokensIn}
+              tokensOut={usage.tokensOut}
+              cost={usage.cost}
+            />
+          )}
+        </ActionBarPrimitive.Root>
+      </div>
+    </div>
   );
 };
 

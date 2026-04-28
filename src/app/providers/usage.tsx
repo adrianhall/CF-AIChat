@@ -10,23 +10,28 @@ import {
 } from "react";
 import { setUsageCallback, type UsageData } from "../lib/chat-adapter";
 
-/** Per-message usage keyed by "<chatId>:<messageIndex>". */
+/** Per-message usage keyed by message ID. */
 export type UsageMap = Map<string, UsageData>;
 
+/** Minimal message shape accepted by loadFromMessages. */
+export interface UsageMessage {
+  id: string;
+  tokensIn: number | null;
+  tokensOut: number | null;
+  cost: number | null;
+}
+
 interface UsageContextValue {
-  /** All known per-message usage entries. */
-  usageMap: UsageMap;
   /** Latest streaming usage (published by the chat adapter after each message). */
   latestUsage: UsageData | null;
   /** Chat-level aggregate stats. */
   chatStats: ChatAggregateStats;
+  /** Look up per-message usage by assistant-ui message ID. */
+  getUsageByMessageId: (messageId: string) => UsageData | undefined;
   /** Store usage for a specific chat (appends to aggregate). */
   pushUsage: (chatId: string, usage: UsageData) => void;
   /** Bulk-load usage data from API messages (e.g., on thread history load). */
-  loadFromMessages: (
-    chatId: string,
-    messages: Array<{ tokensIn: number | null; tokensOut: number | null; cost: number | null }>,
-  ) => void;
+  loadFromMessages: (chatId: string, messages: UsageMessage[]) => void;
   /** Reset all data (e.g., on thread switch). */
   reset: () => void;
 }
@@ -69,10 +74,18 @@ export function UsageProvider({ children }: { children: ReactNode }) {
     setChatStats({ tokensIn, tokensOut, totalCost, messageCount });
   }, [usageMap]);
 
+  const getUsageByMessageId = useCallback(
+    (messageId: string): UsageData | undefined => {
+      return usageMap.get(messageId);
+    },
+    [usageMap],
+  );
+
   const pushUsage = useCallback(
     (chatId: string, usage: UsageData) => {
       currentChatIdRef.current = chatId;
-      const key = `${chatId}:${usageMap.size}`;
+      // Use a synthetic key for streaming messages (no message ID available yet)
+      const key = `_stream:${chatId}:${usageMap.size}`;
       usageMap.set(key, usage);
       setLatestUsage(usage);
       recompute();
@@ -82,16 +95,13 @@ export function UsageProvider({ children }: { children: ReactNode }) {
   );
 
   const loadFromMessages = useCallback(
-    (
-      chatId: string,
-      msgs: Array<{ tokensIn: number | null; tokensOut: number | null; cost: number | null }>,
-    ) => {
+    (chatId: string, msgs: UsageMessage[]) => {
       currentChatIdRef.current = chatId;
       usageMap.clear();
-      for (let i = 0; i < msgs.length; i++) {
-        const m = msgs[i];
+      for (const m of msgs) {
         if (m.tokensIn != null || m.tokensOut != null || m.cost != null) {
-          usageMap.set(`${chatId}:${i}`, {
+          // Key by message ID so ChatMessage can look up per-message data
+          usageMap.set(m.id, {
             tokensIn: m.tokensIn ?? 0,
             tokensOut: m.tokensOut ?? 0,
             cost: m.cost ?? 0,
@@ -120,8 +130,15 @@ export function UsageProvider({ children }: { children: ReactNode }) {
   }, [pushUsage]);
 
   const value = useMemo<UsageContextValue>(
-    () => ({ usageMap, latestUsage, chatStats, pushUsage, loadFromMessages, reset }),
-    [usageMap, latestUsage, chatStats, pushUsage, loadFromMessages, reset],
+    () => ({
+      latestUsage,
+      chatStats,
+      getUsageByMessageId,
+      pushUsage,
+      loadFromMessages,
+      reset,
+    }),
+    [latestUsage, chatStats, getUsageByMessageId, pushUsage, loadFromMessages, reset],
   );
 
   return <UsageContext.Provider value={value}>{children}</UsageContext.Provider>;
