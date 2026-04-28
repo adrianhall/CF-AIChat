@@ -14,7 +14,7 @@ CREATE TABLE `chats` (
 	`hidden` integer DEFAULT false NOT NULL,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL,
-	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
 CREATE TABLE `messages` (
@@ -29,6 +29,6 @@ CREATE TABLE `messages` (
 	FOREIGN KEY (`chat_id`) REFERENCES `chats`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE INDEX `idx_messages_chat_id` ON `messages` (`chat_id`,`created_at`);
+CREATE INDEX `idx_messages_chat_id` ON `messages` (`chat_id`);
 --> statement-breakpoint
 INSERT INTO `users` (`id`, `email`, `created_at`) VALUES ('00000000000000000000000000', 'anonymous@localhost', datetime('now'));

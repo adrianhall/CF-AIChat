@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2ee27d4e-87a0-4126-a2c2-42d28ef7e734",
+  "id": "cd0077b6-4142-43f6-9674-f18eff0ecf4b",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "chats": {
@@ -72,7 +72,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -144,8 +144,7 @@
         "idx_messages_chat_id": {
           "name": "idx_messages_chat_id",
           "columns": [
-            "chat_id",
-            "created_at"
+            "chat_id"
           ],
           "isUnique": false
         }
