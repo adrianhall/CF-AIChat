@@ -56,6 +56,9 @@ export const ChatThread: FC = () => {
         <ChatStatsBar />
         <ThreadPrimitive.Viewport className="flex grow flex-col overflow-y-scroll pt-4">
           <ThreadPrimitive.Messages components={{ Message: ChatMessage }} />
+          <AuiIf condition={(s) => s.thread.isRunning}>
+            <TypingIndicator />
+          </AuiIf>
         </ThreadPrimitive.Viewport>
         <div className="space-y-2">
           <Composer />
@@ -314,6 +317,23 @@ const AssistantMessageContent: FC = () => {
             />
           )}
         </ActionBarPrimitive.Root>
+      </div>
+    </div>
+  );
+};
+
+const TypingIndicator: FC = () => {
+  return (
+    <div
+      role="status"
+      aria-label="Assistant is thinking"
+      className="mx-auto mb-4 flex w-full max-w-3xl items-start gap-3"
+    >
+      <CloudflareIcon className="mt-1 h-5 w-8 shrink-0 text-[#f6821f]" />
+      <div className="flex items-center gap-1.5 py-3">
+        <div className="h-2 w-2 rounded-full bg-[var(--color-text-subtle)] animate-bounce [animation-delay:-0.3s]" />
+        <div className="h-2 w-2 rounded-full bg-[var(--color-text-subtle)] animate-bounce [animation-delay:-0.15s]" />
+        <div className="h-2 w-2 rounded-full bg-[var(--color-text-subtle)] animate-bounce" />
       </div>
     </div>
   );
