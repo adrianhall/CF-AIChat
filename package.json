@@ -15,7 +15,7 @@
     "deploy": "run-s deploy:infra deploy:worker",
     "predeploy:infra": "node scripts/validate-infra.mjs",
     "deploy:infra": "dotenv -- terraform -chdir=infra apply -auto-approve",
-    "postdeploy:infra": "run-s scripts:sync-routes generate:wrangler-config",
+    "postdeploy:infra": "run-s generate:wrangler-config scripts:sync-routes",
     "deploy:worker": "run-s build:app deploy:worker-only",
     "deploy:worker-only": "dotenv -- wrangler deploy",
     "format": "run-p format:*",

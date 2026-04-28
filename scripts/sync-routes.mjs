@@ -172,9 +172,11 @@ async function updateRoute(gatewayId, routeId, route) {
     body: JSON.stringify({ elements: route.elements }),
   });
 
-  const versionId = versionJson.result?.id;
+  const versionId = versionJson.result?.version_id;
   if (!versionId) {
-    throw new Error(`No version ID returned for route "${route.name}"`);
+    throw new Error(
+      `No version_id returned for route "${route.name}". Response: ${JSON.stringify(versionJson.result)}`
+    );
   }
 
   // 2. Deploy the new version
