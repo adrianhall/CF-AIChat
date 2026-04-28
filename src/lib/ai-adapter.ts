@@ -30,6 +30,12 @@ export interface AIStreamResult {
   completion: Promise<AICompletionResult>;
 }
 
+/** Contextual identifiers attached to billing logs for correlation. */
+export interface BillingContext {
+  chatId: string;
+  messageId: string;
+}
+
 /** The model to use for all AI calls (dynamic routing deferred to a later phase). */
 export const HARDCODED_MODEL = "@cf/zai-org/glm-4.7-flash";
 
@@ -54,24 +60,68 @@ function extractDeltaContent(line: string): string {
  *
  * Uses `ai.aiGatewayLogId` (set after the most recent `ai.run()` call)
  * to retrieve the authoritative token counts and cost from AI Gateway.
+ * Emits a structured log for every call to aid debugging of zero-cost issues.
  * Returns zeros on any failure so callers never reject.
  */
 export async function fetchGatewayBilling(
   ai: Ai,
   gatewayName: string,
+  ctx: BillingContext,
 ): Promise<{ tokensIn: number; tokensOut: number; cost: number }> {
+  const zeros = { tokensIn: 0, tokensOut: 0, cost: 0 };
+
   try {
     const logId = ai.aiGatewayLogId;
-    if (!logId) return { tokensIn: 0, tokensOut: 0, cost: 0 };
+    if (!logId) {
+      console.log(
+        JSON.stringify({
+          event: "gateway_billing",
+          chatId: ctx.chatId,
+          messageId: ctx.messageId,
+          gatewayLogId: null,
+          status: "no_log_id",
+        }),
+      );
+      return zeros;
+    }
 
     const log = await ai.gateway(gatewayName).getLog(logId);
-    return {
+
+    const result = {
       tokensIn: log.tokens_in ?? 0,
       tokensOut: log.tokens_out ?? 0,
       cost: log.cost ?? 0,
     };
-  } catch {
-    return { tokensIn: 0, tokensOut: 0, cost: 0 };
+
+    console.log(
+      JSON.stringify({
+        event: "gateway_billing",
+        chatId: ctx.chatId,
+        messageId: ctx.messageId,
+        gatewayLogId: logId,
+        model: log.model,
+        provider: log.provider,
+        cached: log.cached,
+        tokensIn: log.tokens_in,
+        tokensOut: log.tokens_out,
+        cost: log.cost,
+        duration: log.duration,
+        status: "ok",
+      }),
+    );
+
+    return result;
+  } catch (err) {
+    console.log(
+      JSON.stringify({
+        event: "gateway_billing",
+        chatId: ctx.chatId,
+        messageId: ctx.messageId,
+        status: "error",
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return zeros;
   }
 }
 
@@ -83,11 +133,13 @@ export async function fetchGatewayBilling(
  *
  * @param ai           The Workers AI binding (needed for gateway log access)
  * @param gatewayName  AI Gateway name
+ * @param ctx          Billing context for structured logging
  * @returns The transform stream and a promise that resolves with the full result.
  */
 export function createUsageTransformStream(
   ai: Ai,
   gatewayName: string,
+  ctx: BillingContext,
 ): {
   transform: TransformStream<Uint8Array, Uint8Array>;
   completion: Promise<AICompletionResult>;
@@ -128,7 +180,7 @@ export function createUsageTransformStream(
         }
 
         // Fetch authoritative billing data from AI Gateway
-        const { tokensIn, tokensOut, cost } = await fetchGatewayBilling(ai, gatewayName);
+        const { tokensIn, tokensOut, cost } = await fetchGatewayBilling(ai, gatewayName, ctx);
 
         // Append custom usage metadata event after the AI stream ends
         const metadata = JSON.stringify({ tokensIn, tokensOut, cost });
@@ -188,6 +240,7 @@ export async function collectSSEContent(stream: ReadableStream<Uint8Array>): Pro
  * @param gatewayName AI Gateway name (env.AI_GATEWAY_NAME)
  * @param _model      Requested model (ignored; hardcoded for this phase)
  * @param messages    Full conversation history
+ * @param ctx         Billing context (chatId + messageId) for structured logging
  * @returns SSE stream for the client + completion promise for post-processing
  */
 export async function streamAIChat(
@@ -195,6 +248,7 @@ export async function streamAIChat(
   gatewayName: string,
   _model: string,
   messages: ChatMessage[],
+  ctx: BillingContext,
 ): Promise<AIStreamResult> {
   console.log(
     `[AI] Calling ${HARDCODED_MODEL} via gateway "${gatewayName}" with ${messages.length} messages`,
@@ -208,7 +262,7 @@ export async function streamAIChat(
     { gateway: { id: gatewayName } },
   )) as unknown as ReadableStream<Uint8Array>;
 
-  const { transform, completion: rawCompletion } = createUsageTransformStream(ai, gatewayName);
+  const { transform, completion: rawCompletion } = createUsageTransformStream(ai, gatewayName, ctx);
   const clientStream = aiStream.pipeThrough(transform);
 
   const completion = rawCompletion.then((result) => {

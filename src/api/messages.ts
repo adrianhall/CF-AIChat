@@ -47,15 +47,16 @@ messagesRouter.post("/", async (c) => {
   }));
 
   // 3. Call AI adapter — returns SSE stream + completion promise
+  const assistantMessageId = generateUlid();
   const { stream, completion } = await streamAIChat(
     c.env.AI,
     c.env.AI_GATEWAY_NAME,
     chat.model,
     chatMessages,
+    { chatId, messageId: assistantMessageId },
   );
 
   // 4. Persist assistant message after stream completes
-  const assistantMessageId = generateUlid();
   const persistAssistant = completion.then(async (result) => {
     await messageRepo.create({
       id: assistantMessageId,

@@ -6,7 +6,10 @@ import {
   fetchGatewayBilling,
   HARDCODED_MODEL,
   type ChatMessage,
+  type BillingContext,
 } from "../../../src/lib/ai-adapter";
+
+const TEST_CTX: BillingContext = { chatId: "chat-test", messageId: "msg-test" };
 
 /** Helper: create a ReadableStream from raw text chunks. */
 function makeStream(chunks: string[]): ReadableStream<Uint8Array> {
@@ -196,7 +199,7 @@ describe("ai-adapter", () => {
         cost: 0.005,
       });
 
-      const result = await fetchGatewayBilling(mockAi, "test-gw");
+      const result = await fetchGatewayBilling(mockAi, "test-gw", TEST_CTX);
 
       expect(result.tokensIn).toBe(100);
       expect(result.tokensOut).toBe(200);
@@ -210,7 +213,7 @@ describe("ai-adapter", () => {
         gateway: vi.fn(),
       } as unknown as Ai;
 
-      const result = await fetchGatewayBilling(mockAi, "test-gw");
+      const result = await fetchGatewayBilling(mockAi, "test-gw", TEST_CTX);
 
       expect(result).toEqual({ tokensIn: 0, tokensOut: 0, cost: 0 });
       expect(mockAi.gateway).not.toHaveBeenCalled();
@@ -224,7 +227,7 @@ describe("ai-adapter", () => {
         }),
       } as unknown as Ai;
 
-      const result = await fetchGatewayBilling(mockAi, "test-gw");
+      const result = await fetchGatewayBilling(mockAi, "test-gw", TEST_CTX);
 
       expect(result).toEqual({ tokensIn: 0, tokensOut: 0, cost: 0 });
     });
@@ -241,7 +244,7 @@ describe("ai-adapter", () => {
         }),
       } as unknown as Ai;
 
-      const result = await fetchGatewayBilling(mockAi, "test-gw");
+      const result = await fetchGatewayBilling(mockAi, "test-gw", TEST_CTX);
 
       expect(result).toEqual({ tokensIn: 0, tokensOut: 0, cost: 0 });
     });
@@ -251,7 +254,7 @@ describe("ai-adapter", () => {
     it("passes through SSE events unchanged", async () => {
       const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 10, tokens_out: 20, cost: 0.001 });
       const input = makeStream([deltaLine("hello"), DONE_LINE]);
-      const { transform } = createUsageTransformStream(mockAi, "test-gw");
+      const { transform } = createUsageTransformStream(mockAi, "test-gw", TEST_CTX);
 
       const output = await drainStream(input.pipeThrough(transform));
 
@@ -263,7 +266,7 @@ describe("ai-adapter", () => {
     it("appends usage metadata event from gateway log", async () => {
       const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 42, tokens_out: 128, cost: 0.003 });
       const input = makeStream([deltaLine("hi"), DONE_LINE]);
-      const { transform } = createUsageTransformStream(mockAi, "test-gw");
+      const { transform } = createUsageTransformStream(mockAi, "test-gw", TEST_CTX);
 
       const output = await drainStream(input.pipeThrough(transform));
 
@@ -276,7 +279,7 @@ describe("ai-adapter", () => {
     it("resolves completion with gateway billing data", async () => {
       const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 50, tokens_out: 100, cost: 0.005 });
       const input = makeStream([deltaLine("Hello"), deltaLine(" world"), DONE_LINE]);
-      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw");
+      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw", TEST_CTX);
 
       await drainStream(input.pipeThrough(transform));
       const result = await completion;
@@ -293,7 +296,7 @@ describe("ai-adapter", () => {
         gateway: vi.fn(),
       } as unknown as Ai;
       const input = makeStream([deltaLine("text"), DONE_LINE]);
-      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw");
+      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw", TEST_CTX);
 
       await drainStream(input.pipeThrough(transform));
       const result = await completion;
@@ -313,7 +316,7 @@ describe("ai-adapter", () => {
         fullLine.slice(midpoint),
         DONE_LINE,
       ]);
-      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw");
+      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw", TEST_CTX);
 
       await drainStream(input.pipeThrough(transform));
       const result = await completion;
@@ -334,7 +337,7 @@ describe("ai-adapter", () => {
         { tokens_in: 5, tokens_out: 2, cost: 0.0001 },
       );
 
-      await streamAIChat(mockAI, "test-gw", "dynamic/fast", sampleMessages);
+      await streamAIChat(mockAI, "test-gw", "dynamic/fast", sampleMessages, TEST_CTX);
 
       expect(mockAI.run).toHaveBeenCalledWith(
         HARDCODED_MODEL,
@@ -349,7 +352,7 @@ describe("ai-adapter", () => {
         { tokens_in: 5, tokens_out: 2, cost: 0.0001 },
       );
 
-      await streamAIChat(mockAI, "my-gateway", "dynamic/normal", sampleMessages);
+      await streamAIChat(mockAI, "my-gateway", "dynamic/normal", sampleMessages, TEST_CTX);
 
       const callArgs = vi.mocked(mockAI.run).mock.calls[0];
       expect(callArgs[2]).toEqual({ gateway: { id: "my-gateway" } });
@@ -361,7 +364,7 @@ describe("ai-adapter", () => {
         { tokens_in: 10, tokens_out: 15, cost: 0.0005 },
       );
 
-      const { stream } = await streamAIChat(mockAI, "gw", "dynamic/fast", sampleMessages);
+      const { stream } = await streamAIChat(mockAI, "gw", "dynamic/fast", sampleMessages, TEST_CTX);
 
       expect(stream).toBeInstanceOf(ReadableStream);
 
@@ -382,6 +385,7 @@ describe("ai-adapter", () => {
         "gw",
         "dynamic/fast",
         sampleMessages,
+        TEST_CTX,
       );
 
       await drainStream(stream);
@@ -401,6 +405,7 @@ describe("ai-adapter", () => {
         "gw",
         "dynamic/fast",
         sampleMessages,
+        TEST_CTX,
       );
 
       await drainStream(stream);
@@ -423,6 +428,7 @@ describe("ai-adapter", () => {
         "gw",
         "dynamic/fast",
         sampleMessages,
+        TEST_CTX,
       );
 
       await drainStream(stream);
@@ -439,7 +445,7 @@ describe("ai-adapter", () => {
       } as unknown as Ai;
 
       await expect(
-        streamAIChat(mockAI, "gw", "dynamic/fast", sampleMessages),
+        streamAIChat(mockAI, "gw", "dynamic/fast", sampleMessages, TEST_CTX),
       ).rejects.toThrow("AI service unavailable");
     });
 
@@ -455,7 +461,7 @@ describe("ai-adapter", () => {
         { role: "user", content: "How are you?" },
       ];
 
-      await streamAIChat(mockAI, "gw", "dynamic/fast", history);
+      await streamAIChat(mockAI, "gw", "dynamic/fast", history, TEST_CTX);
 
       const callArgs = vi.mocked(mockAI.run).mock.calls[0];
       expect(callArgs[1]).toEqual({ messages: history, stream: true });
