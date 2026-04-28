@@ -15,9 +15,36 @@ import {
   convertApiMessage,
   setModelGetter,
   type ApiChat,
+  type ModelId,
 } from "../lib/thread-adapter";
 import { useModel } from "./model";
 import { apiFetch } from "../lib/api";
+
+/**
+ * Fetch a chat's model from the backend and apply it.
+ * Non-critical — errors are swallowed.
+ */
+export async function loadChatModel(
+  remoteId: string,
+  setModel: (m: ModelId) => void,
+): Promise<void> {
+  const res = await apiFetch(`/api/chats/${remoteId}`);
+  if (!res.ok) return;
+  const chat = (await res.json()) as ApiChat;
+  if (chat?.model) setModel(chat.model as ModelId);
+}
+
+/**
+ * Load the full message history for a thread from the backend.
+ * Returns an ExportedMessageRepository for the assistant-ui history adapter.
+ */
+export async function loadThreadHistory(
+  remoteId: string | undefined,
+): Promise<ExportedMessageRepository> {
+  if (!remoteId) return ExportedMessageRepository.fromArray([]);
+  const apiMessages = await fetchAllMessages(remoteId);
+  return ExportedMessageRepository.fromArray(apiMessages.map(convertApiMessage));
+}
 
 /**
  * Thread-scoped provider rendered by the RemoteThreadListAdapter.
@@ -44,25 +71,14 @@ function ThreadScopedProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const { remoteId } = aui.threadListItem().getState();
     if (!remoteId) return;
-
-    apiFetch(`/api/chats/${remoteId}`)
-      .then((res) => (res.ok ? (res.json() as Promise<ApiChat>) : null))
-      .then((chat) => {
-        if (chat?.model) setModel(chat.model as "dynamic/fast" | "dynamic/normal" | "dynamic/max");
-      })
-      .catch(() => {
-        // Non-critical: leave model at current value.
-      });
+    loadChatModel(remoteId, setModel).catch(() => {});
   }, [aui, setModel]);
 
   const history = useMemo<ThreadHistoryAdapter>(
     () => ({
       async load() {
         const { remoteId } = aui.threadListItem().getState();
-        if (!remoteId) return ExportedMessageRepository.fromArray([]);
-
-        const apiMessages = await fetchAllMessages(remoteId);
-        return ExportedMessageRepository.fromArray(apiMessages.map(convertApiMessage));
+        return loadThreadHistory(remoteId);
       },
       async append() {},
     }),

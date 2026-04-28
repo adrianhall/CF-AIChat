@@ -43,6 +43,14 @@ export class MessageRepository {
     return { data, total: countResult[0].count };
   }
 
+  async listAllByChatId(chatId: string): Promise<Message[]> {
+    return this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.chatId, chatId))
+      .orderBy(asc(messages.createdAt));
+  }
+
   async countByChatId(chatId: string): Promise<number> {
     const result = await this.db
       .select({ count: sqlCount() })

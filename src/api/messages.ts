@@ -5,8 +5,7 @@ import { MessageRepository } from "../repositories/message";
 import { generateUlid } from "../lib/ulid";
 import { BadRequestError, NotFoundError } from "./errors";
 import { buildPaginatedResponse, resolvePage, PAGE_SIZE } from "./pagination";
-import { generateFakeResponse, estimateTokens, estimateCost } from "../lib/fake-data";
-import { createSSEStream } from "../lib/sse";
+import { streamAIChat, type ChatMessage } from "../lib/ai-adapter";
 
 const messagesRouter = new Hono<AppEnv>();
 
@@ -19,7 +18,7 @@ async function requireChat(chatRepo: ChatRepository, chatId: string) {
   return chat;
 }
 
-/** POST /api/chats/:chatId/messages — create message + stream fake response */
+/** POST /api/chats/:chatId/messages — create message + stream AI response */
 messagesRouter.post("/", async (c) => {
   const chatId = c.req.param("chatId") as string;
   const chatRepo = new ChatRepository(c.get("db"));
@@ -40,33 +39,37 @@ messagesRouter.post("/", async (c) => {
     content: body.content,
   });
 
-  // 2. Generate fake assistant response
-  const fakeContent = generateFakeResponse();
-  const promptTokens = estimateTokens(body.content);
-  const completionTokens = estimateTokens(fakeContent);
-  const cost = estimateCost(promptTokens, completionTokens);
+  // 2. Build conversation history for the AI call
+  const allMessages = await messageRepo.listAllByChatId(chatId);
+  const chatMessages: ChatMessage[] = allMessages.map((m) => ({
+    role: m.role as ChatMessage["role"],
+    content: m.content,
+  }));
 
-  // 3. Persist assistant message
+  // 3. Call AI adapter — returns SSE stream + completion promise
+  const { stream, completion } = await streamAIChat(
+    c.env.AI,
+    c.env.AI_GATEWAY_NAME,
+    chat.model,
+    chatMessages,
+  );
+
+  // 4. Persist assistant message after stream completes
   const assistantMessageId = generateUlid();
-  await messageRepo.create({
-    id: assistantMessageId,
-    chatId,
-    role: "assistant",
-    content: fakeContent,
-    tokensIn: promptTokens,
-    tokensOut: completionTokens,
-    cost,
+  const persistAssistant = completion.then(async (result) => {
+    await messageRepo.create({
+      id: assistantMessageId,
+      chatId,
+      role: "assistant",
+      content: result.content,
+      tokensIn: result.tokensIn,
+      tokensOut: result.tokensOut,
+      cost: result.cost,
+    });
   });
 
-  // 4. Stream SSE response
-  const stream = createSSEStream({
-    messageId: assistantMessageId,
-    model: chat.model,
-    content: fakeContent,
-    promptTokens,
-    completionTokens,
-    cost,
-  });
+  // Keep worker alive for persistence even after response is sent
+  c.executionCtx.waitUntil(persistAssistant);
 
   return new Response(stream, {
     status: 200,
