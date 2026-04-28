@@ -4,14 +4,18 @@
   "description": "An AI Chat System",
   "private": true,
   "scripts": {
-    "predeploy:infra": "node scripts/predeploy-infra.mjs",
-    "deploy:infra": "node scripts/deploy-infra.mjs",
-    "teardown:infra": "node scripts/teardown-infra.mjs",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "format": "run-p format:*",
+    "format:infra": "dotenv -- terraform -chdir=infra fmt",
+    "predeploy:infra": "node scripts/validate-infra.mjs",
+    "deploy:infra": "dotenv -- terraform -chdir=infra apply -auto-approve",
+    "preteardown:infra": "node scripts/validate-infra.mjs",
+    "teardown:infra": "dotenv -- terraform -chdir=infra destroy"
   },
   "license": "MIT",
   "packageManager": "pnpm@10.33.2",
   "devDependencies": {
-    "dotenv": "^16.6.1"
+    "dotenv": "^16.6.1",
+    "dotenv-cli": "^11.0.0",
+    "npm-run-all2": "^8.0.4"
   }
 }
