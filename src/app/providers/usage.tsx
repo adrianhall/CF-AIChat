@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { setUsageCallback, type UsageData } from "../lib/chat-adapter";
+import { setUsageCallback, setHistoryUsageLoader, type UsageData } from "../lib/chat-adapter";
 
 /** Per-message usage keyed by message ID. */
 export type UsageMap = Map<string, UsageData>;
@@ -122,12 +122,18 @@ export function UsageProvider({ children }: { children: ReactNode }) {
     setTick((t) => t + 1);
   }, [usageMap]);
 
-  // Bridge the React world into the plain-JS chat adapter
+  // Bridge the React world into the plain-JS adapters
   useEffect(() => {
     setUsageCallback((chatId, usage) => {
       pushUsage(chatId, usage);
     });
   }, [pushUsage]);
+
+  useEffect(() => {
+    setHistoryUsageLoader((chatId, msgs) => {
+      loadFromMessages(chatId, msgs);
+    });
+  }, [loadFromMessages]);
 
   const value = useMemo<UsageContextValue>(
     () => ({

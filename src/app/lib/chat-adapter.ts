@@ -115,6 +115,42 @@ export function setUsageCallback(fn: UsageCallback) {
 }
 
 /**
+ * Callback to bulk-load usage data when thread history is loaded.
+ * Set by the UsageProvider via `setHistoryUsageLoader()`.
+ * This bridges the plain-JS history adapter into the React usage context
+ * without requiring useUsage() in the thread-scoped provider.
+ */
+type HistoryUsageLoader = (
+  chatId: string,
+  messages: Array<{
+    id: string;
+    tokensIn: number | null;
+    tokensOut: number | null;
+    cost: number | null;
+  }>,
+) => void;
+
+let _onHistoryLoad: HistoryUsageLoader | null = null;
+
+/** Called by the UsageProvider to inject the history usage loader. */
+export function setHistoryUsageLoader(fn: HistoryUsageLoader) {
+  _onHistoryLoad = fn;
+}
+
+/** Called by the history adapter after loading thread messages. */
+export function notifyHistoryUsage(
+  chatId: string,
+  messages: Array<{
+    id: string;
+    tokensIn: number | null;
+    tokensOut: number | null;
+    cost: number | null;
+  }>,
+) {
+  if (_onHistoryLoad) _onHistoryLoad(chatId, messages);
+}
+
+/**
  * ChatModelAdapter that sends the user's latest message to the backend
  * and streams the response as OpenAI-compatible SSE events.
  *

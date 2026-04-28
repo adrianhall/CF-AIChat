@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import {
   AssistantRuntimeProvider,
   ExportedMessageRepository,
@@ -8,7 +8,7 @@ import {
   useAui,
   type ThreadHistoryAdapter,
 } from "@assistant-ui/react";
-import { chatModelAdapter, setResolveChatId } from "../lib/chat-adapter";
+import { chatModelAdapter, setResolveChatId, notifyHistoryUsage } from "../lib/chat-adapter";
 import {
   threadListAdapter,
   fetchAllMessages,
@@ -19,7 +19,6 @@ import {
   type ModelId,
 } from "../lib/thread-adapter";
 import { useModel } from "./model";
-import { useUsage } from "./usage";
 import { apiFetch } from "../lib/api";
 
 /**
@@ -39,7 +38,7 @@ export async function loadChatModel(
 /**
  * Load the full message history for a thread from the backend.
  * Returns both the ExportedMessageRepository and the raw API messages
- * (so usage data can be extracted).
+ * (so usage data can be forwarded to the usage context).
  */
 export async function loadThreadHistory(
   remoteId: string | undefined,
@@ -60,20 +59,15 @@ export async function loadThreadHistory(
  *  2. Bridge `useAui` into the ChatModelAdapter so it can resolve the
  *     remote chat ID (including awaiting first-message initialization).
  *  3. Load the chat's model from the backend when switching threads.
- *  4. Populate usage data from message history.
+ *
+ * Note: usage data is forwarded to the UsageProvider via the module-level
+ * notifyHistoryUsage() bridge, NOT via useUsage(). This avoids adding
+ * extra state subscriptions to this provider which can interfere with
+ * the assistant-ui thread initialization lifecycle.
  */
 function ThreadScopedProvider({ children }: { children: ReactNode }) {
   const aui = useAui();
   const { setModel } = useModel();
-  const { loadFromMessages, reset } = useUsage();
-
-  // Store usage callbacks in refs so the history useMemo stays referentially
-  // stable (only depends on `aui`). This avoids recreating the adapter object
-  // which can confuse the assistant-ui thread list during initialization.
-  const loadFromMessagesRef = useRef(loadFromMessages);
-  loadFromMessagesRef.current = loadFromMessages;
-  const resetRef = useRef(reset);
-  resetRef.current = reset;
 
   // Bridge: give the ChatModelAdapter a way to resolve the remote ID.
   useEffect(() => {
@@ -94,14 +88,10 @@ function ThreadScopedProvider({ children }: { children: ReactNode }) {
     () => ({
       async load() {
         const { remoteId } = aui.threadListItem().getState();
-
-        // Reset usage data at the start of each load (thread switch / new thread)
-        resetRef.current();
-
         const { repo, apiMessages } = await loadThreadHistory(remoteId);
-        // Populate usage context from persisted message data
+        // Forward usage data via the module-level bridge (not useUsage)
         if (remoteId && apiMessages.length > 0) {
-          loadFromMessagesRef.current(remoteId, apiMessages);
+          notifyHistoryUsage(remoteId, apiMessages);
         }
         return repo;
       },
