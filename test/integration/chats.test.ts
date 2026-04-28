@@ -248,6 +248,173 @@ describe("Chat API", () => {
     });
   });
 
+  describe("PATCH /api/chats/:id", () => {
+    it("updates only the title", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Original", model: "dynamic/fast" }),
+      });
+      const created = await createRes.json();
+
+      const res = await request(`/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Renamed" }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.title).toBe("Renamed");
+      expect(body.model).toBe("dynamic/fast");
+      expect(body.hidden).toBe(false);
+    });
+
+    it("updates only hidden (archive)", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Archivable" }),
+      });
+      const created = await createRes.json();
+
+      const res = await request(`/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hidden: true }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.hidden).toBe(true);
+      expect(body.title).toBe("Archivable");
+    });
+
+    it("unarchives a chat", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hidden: true }),
+      });
+      const created = await createRes.json();
+
+      const res = await request(`/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hidden: false }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.hidden).toBe(false);
+    });
+
+    it("updates multiple fields at once", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const created = await createRes.json();
+
+      const res = await request(`/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New Title", model: "dynamic/max", hidden: true }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.title).toBe("New Title");
+      expect(body.model).toBe("dynamic/max");
+      expect(body.hidden).toBe(true);
+    });
+
+    it("rejects empty body", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const created = await createRes.json();
+
+      const res = await request(`/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.detail).toContain("at least one of");
+    });
+
+    it("returns 404 for non-existent chat", async () => {
+      const res = await request(`/api/chats/${generateUlid()}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Nope" }),
+      });
+
+      expect(res.status).toBe(404);
+    });
+
+    it("rejects invalid title", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const created = await createRes.json();
+
+      const res = await request(`/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "" }),
+      });
+
+      expect(res.status).toBe(400);
+    });
+
+    it("rejects invalid model", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const created = await createRes.json();
+
+      const res = await request(`/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "invalid" }),
+      });
+
+      expect(res.status).toBe(400);
+    });
+
+    it("updates updatedAt timestamp", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const created = await createRes.json();
+
+      // Small delay to ensure timestamp difference
+      await new Promise((r) => setTimeout(r, 10));
+
+      const res = await request(`/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Updated Title" }),
+      });
+
+      const body = await res.json();
+      expect(body.updatedAt).not.toBe(created.updatedAt);
+    });
+  });
+
   describe("DELETE /api/chats/:id", () => {
     it("deletes a chat", async () => {
       const createRes = await request("/api/chats", {

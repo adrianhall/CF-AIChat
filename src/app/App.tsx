@@ -1,45 +1,26 @@
-import { useEffect, useState } from "react";
-import "./App.css";
-
-interface HealthResponse {
-  status: string;
-  timestamp: string;
-}
+import { useState } from "react";
+import { ThemeProvider } from "./providers/theme";
+import { ModelProvider } from "./providers/model";
+import { ChatRuntimeProvider } from "./providers/runtime";
+import { ChatThread } from "./components/thread";
+import { Sidebar } from "./components/sidebar";
 
 function App() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetch("/api/health")
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<HealthResponse>;
-      })
-      .then((data) => setHealth(data))
-      .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        setError(message);
-      });
-  }, []);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   return (
-    <div className="app">
-      <h1>CF-AIChat</h1>
-      <div className="health-status">
-        <h2>API Health</h2>
-        {error && <p className="error">Error: {error}</p>}
-        {health && (
-          <div>
-            <p>
-              Status: <strong>{health.status}</strong>
-            </p>
-            <p>Timestamp: {health.timestamp}</p>
+    <ThemeProvider>
+      <ModelProvider>
+        <ChatRuntimeProvider>
+          <div className="flex h-dvh w-full overflow-hidden">
+            <Sidebar open={sidebarOpen} onToggle={() => setSidebarOpen((o) => !o)} />
+            <main className="relative min-w-0 flex-1">
+              <ChatThread />
+            </main>
           </div>
-        )}
-        {!health && !error && <p>Loading...</p>}
-      </div>
-    </div>
+        </ChatRuntimeProvider>
+      </ModelProvider>
+    </ThemeProvider>
   );
 }
 

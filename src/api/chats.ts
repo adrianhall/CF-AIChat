@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "./index";
 import { ChatRepository } from "../repositories/chat";
+import type { NewChat } from "../db/schema";
 import { generateUlid, isValidUlid, ANONYMOUS_USER_ID } from "../lib/ulid";
 import { BadRequestError, NotFoundError } from "./errors";
 import { buildPaginatedResponse, resolvePage, PAGE_SIZE } from "./pagination";
@@ -111,6 +112,33 @@ chatsRouter.get("/:id", async (c) => {
   if (!chat) {
     throw new NotFoundError(`Chat with id '${c.req.param("id")}' does not exist`);
   }
+  return c.json(chat);
+});
+
+/** PATCH /api/chats/:id — partial update */
+chatsRouter.patch("/:id", async (c) => {
+  const id = c.req.param("id");
+  const repo = new ChatRepository(c.get("db"));
+
+  const existing = await repo.findById(id);
+  if (!existing) {
+    throw new NotFoundError(`Chat with id '${id}' does not exist`);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+
+  validateChatBody(body);
+
+  const patch: Record<string, unknown> = {};
+  if (body.title !== undefined) patch.title = body.title;
+  if (body.model !== undefined) patch.model = body.model;
+  if (typeof body.hidden === "boolean") patch.hidden = body.hidden;
+
+  if (Object.keys(patch).length === 0) {
+    throw new BadRequestError("request body must contain at least one of: title, model, hidden");
+  }
+
+  const chat = await repo.update(id, patch as Partial<Pick<NewChat, "title" | "model" | "hidden">>);
   return c.json(chat);
 });
 
