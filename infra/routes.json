@@ -1,0 +1,14 @@
+{
+  "fast": {
+    "provider": "workers-ai",
+    "model": "@cf/zai-org/glm-4.7-flash"
+  },
+  "normal": {
+    "provider": "workers-ai",
+    "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+  },
+  "max": {
+    "provider": "workers-ai",
+    "model": "@cf/openai/gpt-oss-120b"
+  }
+}

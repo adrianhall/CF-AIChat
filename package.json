@@ -1,0 +1,17 @@
+{
+  "name": "CF-AIChat",
+  "version": "1.0.0",
+  "description": "An AI Chat System",
+  "private": true,
+  "scripts": {
+    "predeploy:infra": "node scripts/predeploy-infra.mjs",
+    "deploy:infra": "node scripts/deploy-infra.mjs",
+    "teardown:infra": "node scripts/teardown-infra.mjs",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "license": "MIT",
+  "packageManager": "pnpm@10.33.2",
+  "devDependencies": {
+    "dotenv": "^16.6.1"
+  }
+}
