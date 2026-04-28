@@ -15,6 +15,7 @@ Create a Cloudflare API token with the following `Account` permissions:
 - `Workers Scripts : Edit`
 - `D1 : Edit`
 - `AI Gateway : Edit`
+- `Access: Apps and Policies : Edit`
 
 ```bash
 cp .env.example .env

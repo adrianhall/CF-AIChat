@@ -31,6 +31,11 @@ const RULES = {
     test: (v) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(v),
     hint: "valid DNS label (lowercase alphanumeric + hyphens, 1-63 chars)",
   },
+  CLOUDFLARE_TEAM_DOMAIN: {
+    required: true,
+    test: (v) => /^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/.test(v),
+    hint: "Zero Trust team domain (e.g., my-team.cloudflareaccess.com)",
+  },
   RESOURCE_PREFIX: {
     required: false,
     default: "aichat",

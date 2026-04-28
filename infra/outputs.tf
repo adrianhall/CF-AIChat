@@ -20,3 +20,11 @@ output "ai_gateway" {
     id = cloudflare_ai_gateway.aichat.id
   }
 }
+
+output "access_application" {
+  description = "Zero Trust Access application metadata managed by Terraform."
+  value = {
+    id   = cloudflare_zero_trust_access_application.aichat.id
+    name = cloudflare_zero_trust_access_application.aichat.name
+  }
+}
