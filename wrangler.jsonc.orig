@@ -1,0 +1,46 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+
+  // Worker name — replaced by generate:wrangler-config from Terraform output (worker.name).
+  "name": "PLACEHOLDER",
+
+  // Compatibility date — replaced at generation time with the current date.
+  "compatibility_date": "PLACEHOLDER",
+
+  // Worker entry point
+  "main": "src/worker.ts",
+
+  // Static asset configuration for the React SPA.
+  // Only /api/* requests are routed through the Worker; everything else
+  // is served directly from static assets.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // D1 database binding — IDs replaced from Terraform output (d1_database).
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_id": "PLACEHOLDER",
+      "database_name": "PLACEHOLDER"
+    }
+  ],
+
+  // Workers AI binding (standard)
+  "ai": {
+    "binding": "AI"
+  },
+
+  // Environment variables — AI_GATEWAY_ID replaced from Terraform output (ai_gateway).
+  "vars": {
+    "AI_GATEWAY_ID": "PLACEHOLDER"
+  },
+
+  // Observability
+  "observability": {
+    "enabled": true
+  }
+}
