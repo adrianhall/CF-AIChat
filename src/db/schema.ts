@@ -25,15 +25,19 @@ export const usersReference = () => users.id;
 /**
  * The table definition for the "chats" table in the database.
  */
-export const chats = sqliteTable("chats", {
-  id: text("id").primaryKey().notNull(),
-  userId: text("user_id").notNull().references(usersReference, { onDelete: "cascade" }),
-  title: text("title").notNull().default("New Chat"),
-  model: text("model").notNull().default("dynamic/normal"),
-  hidden: integer("hidden", { mode: "boolean" }).notNull().default(false),
-  createdAt: text("created_at").notNull().$defaultFn(currentTimestamp),
-  updatedAt: text("updated_at").notNull().$defaultFn(currentTimestamp),
-});
+export const chats = sqliteTable(
+  "chats",
+  {
+    id: text("id").primaryKey().notNull(),
+    userId: text("user_id").notNull().references(usersReference, { onDelete: "cascade" }),
+    title: text("title").notNull().default("New Chat"),
+    model: text("model").notNull().default("dynamic/normal"),
+    hidden: integer("hidden", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull().$defaultFn(currentTimestamp),
+    updatedAt: text("updated_at").notNull().$defaultFn(currentTimestamp),
+  },
+  (table) => [index("idx_chats_user_id").on(table.userId)],
+);
 
 /**
  * A function that returns the reference to the id column in the chats table.

@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cd0077b6-4142-43f6-9674-f18eff0ecf4b",
-  "prevId": "00000000-0000-0000-0000-000000000000",
+  "id": "e5a88ac9-feb0-46fa-95fe-3ebd78060913",
+  "prevId": "cd0077b6-4142-43f6-9674-f18eff0ecf4b",
   "tables": {
     "chats": {
       "name": "chats",
@@ -60,7 +60,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "idx_chats_user_id": {
+          "name": "idx_chats_user_id",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "chats_user_id_users_id_fk": {
           "name": "chats_user_id_users_id_fk",
