@@ -32,6 +32,7 @@ resource "cloudflare_d1_database" "aichat" {
 resource "cloudflare_ai_gateway" "aichat" {
   account_id                 = local.account_id
   id                         = "${local.prefix}-aigw"
+  authentication             = true
   cache_invalidate_on_update = true
   cache_ttl                  = 0
   collect_logs               = true
