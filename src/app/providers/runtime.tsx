@@ -15,9 +15,11 @@ import {
   convertApiMessage,
   setModelGetter,
   type ApiChat,
+  type ApiMessage,
   type ModelId,
 } from "../lib/thread-adapter";
 import { useModel } from "./model";
+import { useUsage } from "./usage";
 import { apiFetch } from "../lib/api";
 
 /**
@@ -36,14 +38,18 @@ export async function loadChatModel(
 
 /**
  * Load the full message history for a thread from the backend.
- * Returns an ExportedMessageRepository for the assistant-ui history adapter.
+ * Returns both the ExportedMessageRepository and the raw API messages
+ * (so usage data can be extracted).
  */
 export async function loadThreadHistory(
   remoteId: string | undefined,
-): Promise<ExportedMessageRepository> {
-  if (!remoteId) return ExportedMessageRepository.fromArray([]);
+): Promise<{ repo: ExportedMessageRepository; apiMessages: ApiMessage[] }> {
+  if (!remoteId) {
+    return { repo: ExportedMessageRepository.fromArray([]), apiMessages: [] };
+  }
   const apiMessages = await fetchAllMessages(remoteId);
-  return ExportedMessageRepository.fromArray(apiMessages.map(convertApiMessage));
+  const repo = ExportedMessageRepository.fromArray(apiMessages.map(convertApiMessage));
+  return { repo, apiMessages };
 }
 
 /**
@@ -54,10 +60,12 @@ export async function loadThreadHistory(
  *  2. Bridge `useAui` into the ChatModelAdapter so it can resolve the
  *     remote chat ID (including awaiting first-message initialization).
  *  3. Load the chat's model from the backend when switching threads.
+ *  4. Populate usage data from message history.
  */
 function ThreadScopedProvider({ children }: { children: ReactNode }) {
   const aui = useAui();
   const { setModel } = useModel();
+  const { loadFromMessages, reset } = useUsage();
 
   // Bridge: give the ChatModelAdapter a way to resolve the remote ID.
   useEffect(() => {
@@ -74,15 +82,25 @@ function ThreadScopedProvider({ children }: { children: ReactNode }) {
     loadChatModel(remoteId, setModel).catch(() => {});
   }, [aui, setModel]);
 
+  // Reset usage data when thread changes
+  useEffect(() => {
+    reset();
+  }, [aui, reset]);
+
   const history = useMemo<ThreadHistoryAdapter>(
     () => ({
       async load() {
         const { remoteId } = aui.threadListItem().getState();
-        return loadThreadHistory(remoteId);
+        const { repo, apiMessages } = await loadThreadHistory(remoteId);
+        // Populate usage context from persisted message data
+        if (remoteId && apiMessages.length > 0) {
+          loadFromMessages(remoteId, apiMessages);
+        }
+        return repo;
       },
       async append() {},
     }),
-    [aui],
+    [aui, loadFromMessages],
   );
 
   return <RuntimeAdapterProvider adapters={{ history }}>{children}</RuntimeAdapterProvider>;

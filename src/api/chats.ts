@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "./index";
 import { ChatRepository } from "../repositories/chat";
+import { MessageRepository } from "../repositories/message";
 import type { NewChat } from "../db/schema";
 import { generateUlid, isValidUlid, ANONYMOUS_USER_ID } from "../lib/ulid";
 import { BadRequestError, NotFoundError } from "./errors";
@@ -140,6 +141,21 @@ chatsRouter.patch("/:id", async (c) => {
 
   const chat = await repo.update(id, patch as Partial<Pick<NewChat, "title" | "model" | "hidden">>);
   return c.json(chat);
+});
+
+/** GET /api/chats/:id/stats — aggregate billing statistics */
+chatsRouter.get("/:id/stats", async (c) => {
+  const id = c.req.param("id");
+  const chatRepo = new ChatRepository(c.get("db"));
+  const messageRepo = new MessageRepository(c.get("db"));
+
+  const chat = await chatRepo.findById(id);
+  if (!chat) {
+    throw new NotFoundError(`Chat with id '${id}' does not exist`);
+  }
+
+  const stats = await messageRepo.getStatsByChatId(id);
+  return c.json(stats);
 });
 
 /** DELETE /api/chats/:id */

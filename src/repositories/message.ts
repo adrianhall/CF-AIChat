@@ -1,7 +1,15 @@
-import { eq, and, asc, count as sqlCount } from "drizzle-orm";
+import { eq, and, asc, count as sqlCount, sum } from "drizzle-orm";
 import type { Database } from "../db";
 import { messages, type Message, type NewMessage } from "../db/schema";
 import { PAGE_SIZE } from "../api/pagination";
+
+/** Aggregated billing statistics for a chat. */
+export interface ChatStats {
+  tokensIn: number;
+  tokensOut: number;
+  totalCost: number;
+  messageCount: number;
+}
 
 export interface MessageListOptions {
   chatId: string;
@@ -57,5 +65,24 @@ export class MessageRepository {
       .from(messages)
       .where(eq(messages.chatId, chatId));
     return result[0].count;
+  }
+
+  async getStatsByChatId(chatId: string): Promise<ChatStats> {
+    const result = await this.db
+      .select({
+        tokensIn: sum(messages.tokensIn),
+        tokensOut: sum(messages.tokensOut),
+        totalCost: sum(messages.cost),
+        messageCount: sqlCount(),
+      })
+      .from(messages)
+      .where(eq(messages.chatId, chatId));
+    const row = result[0];
+    return {
+      tokensIn: Number(row.tokensIn ?? 0),
+      tokensOut: Number(row.tokensOut ?? 0),
+      totalCost: Number(row.totalCost ?? 0),
+      messageCount: row.messageCount,
+    };
   }
 }

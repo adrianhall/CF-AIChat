@@ -157,4 +157,73 @@ describe("MessageRepository", () => {
       expect(count).toBe(2);
     });
   });
+
+  describe("getStatsByChatId", () => {
+    it("returns zeros for a chat with no messages", async () => {
+      const repo = getMessageRepo();
+      const stats = await repo.getStatsByChatId(chatId);
+      expect(stats).toEqual({
+        tokensIn: 0,
+        tokensOut: 0,
+        totalCost: 0,
+        messageCount: 0,
+      });
+    });
+
+    it("aggregates tokens and cost across messages", async () => {
+      const repo = getMessageRepo();
+      await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "user",
+        content: "Hello",
+      });
+      await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "assistant",
+        content: "Hi there!",
+        tokensIn: 10,
+        tokensOut: 20,
+        cost: 0.001,
+      });
+      await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "user",
+        content: "Follow up",
+      });
+      await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "assistant",
+        content: "Sure!",
+        tokensIn: 30,
+        tokensOut: 40,
+        cost: 0.002,
+      });
+
+      const stats = await repo.getStatsByChatId(chatId);
+      expect(stats.tokensIn).toBe(40);
+      expect(stats.tokensOut).toBe(60);
+      expect(stats.totalCost).toBeCloseTo(0.003, 6);
+      expect(stats.messageCount).toBe(4);
+    });
+
+    it("treats null usage values as zero", async () => {
+      const repo = getMessageRepo();
+      await repo.create({
+        id: generateUlid(),
+        chatId,
+        role: "user",
+        content: "Hello",
+      });
+
+      const stats = await repo.getStatsByChatId(chatId);
+      expect(stats.tokensIn).toBe(0);
+      expect(stats.tokensOut).toBe(0);
+      expect(stats.totalCost).toBe(0);
+      expect(stats.messageCount).toBe(1);
+    });
+  });
 });

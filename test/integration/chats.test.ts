@@ -441,4 +441,84 @@ describe("Chat API", () => {
       expect(res.status).toBe(404);
     });
   });
+
+  describe("GET /api/chats/:id/stats", () => {
+    async function createChatWithId(): Promise<string> {
+      const res = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = await res.json();
+      return body.id;
+    }
+
+    it("returns zero stats for a chat with no messages", async () => {
+      const chatId = await createChatWithId();
+      const res = await request(`/api/chats/${chatId}/stats`);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body).toEqual({
+        tokensIn: 0,
+        tokensOut: 0,
+        totalCost: 0,
+        messageCount: 0,
+      });
+    });
+
+    it("returns aggregated stats for a chat with messages", async () => {
+      const chatId = await createChatWithId();
+      const db = createDb(env.DB);
+      // Directly insert messages with usage data
+      await db.insert(messages).values([
+        {
+          id: generateUlid(),
+          chatId,
+          role: "user",
+          content: "Hello",
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: generateUlid(),
+          chatId,
+          role: "assistant",
+          content: "Hi!",
+          tokensIn: 10,
+          tokensOut: 20,
+          cost: 0.001,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: generateUlid(),
+          chatId,
+          role: "user",
+          content: "More?",
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: generateUlid(),
+          chatId,
+          role: "assistant",
+          content: "Sure!",
+          tokensIn: 15,
+          tokensOut: 25,
+          cost: 0.002,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+
+      const res = await request(`/api/chats/${chatId}/stats`);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.tokensIn).toBe(25);
+      expect(body.tokensOut).toBe(45);
+      expect(body.totalCost).toBeCloseTo(0.003, 6);
+      expect(body.messageCount).toBe(4);
+    });
+
+    it("returns 404 for non-existent chat", async () => {
+      const res = await request(`/api/chats/${generateUlid()}/stats`);
+      expect(res.status).toBe(404);
+    });
+  });
 });

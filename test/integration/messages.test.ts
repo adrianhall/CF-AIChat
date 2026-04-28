@@ -11,31 +11,42 @@ import app from "../../src/worker";
 // ---------------------------------------------------------------------------
 
 const MOCK_RESPONSE = "This is a mock AI response for testing";
+const MOCK_USAGE = { prompt_tokens: 42, completion_tokens: 128, total_tokens: 170 };
 
-/** Build an SSE-formatted ReadableStream that mimics Workers AI output. */
+/** Build an SSE-formatted ReadableStream that mimics Workers AI output with usage data. */
 function createMockAIStream(text: string): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const words = text.split(/\s+/);
   let sse = "";
+  let tokensSoFar = 0;
 
   for (let i = 0; i < words.length; i++) {
     const content = i === 0 ? words[i] : " " + words[i];
+    tokensSoFar++;
+    // Workers AI includes usage on every chunk (accumulating)
+    const chunkUsage = {
+      prompt_tokens: MOCK_USAGE.prompt_tokens,
+      completion_tokens: tokensSoFar,
+      total_tokens: MOCK_USAGE.prompt_tokens + tokensSoFar,
+    };
     sse += `data: ${JSON.stringify({
       id: "mock-ai-id",
       object: "chat.completion.chunk",
       created: 1700000000,
       model: HARDCODED_MODEL,
       choices: [{ index: 0, delta: { content }, finish_reason: null }],
+      usage: chunkUsage,
     })}\n\n`;
   }
 
-  // Final chunk with stop reason
+  // Final chunk with stop reason and final usage
   sse += `data: ${JSON.stringify({
     id: "mock-ai-id",
     object: "chat.completion.chunk",
     created: 1700000000,
     model: HARDCODED_MODEL,
     choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+    usage: MOCK_USAGE,
   })}\n\n`;
 
   sse += "data: [DONE]\n\n";
@@ -155,26 +166,39 @@ describe("Messages API", () => {
       const text = await res.text();
       await Promise.all(waitUntilPromises);
 
-      const events = text
+      const rawEvents = text
         .split("\n\n")
-        .filter((s) => s.trim().length > 0)
+        .filter((s) => s.trim().length > 0);
+
+      // Separate normal SSE data events from custom events
+      const dataEvents = rawEvents
+        .filter((s) => s.startsWith("data: "))
         .map((s) => s.replace(/^data: /, ""));
 
       // Should have token events + final stop chunk + [DONE]
-      expect(events.length).toBeGreaterThanOrEqual(3);
+      expect(dataEvents.length).toBeGreaterThanOrEqual(3);
 
-      // Last event is [DONE]
-      expect(events[events.length - 1]).toBe("[DONE]");
+      // Last data event is [DONE]
+      expect(dataEvents[dataEvents.length - 1]).toBe("[DONE]");
 
       // Second to last is the final chunk with stop
-      const finalChunk = JSON.parse(events[events.length - 2]);
+      const finalChunk = JSON.parse(dataEvents[dataEvents.length - 2]);
       expect(finalChunk.choices[0].finish_reason).toBe("stop");
 
       // First event is a token chunk
-      const firstChunk = JSON.parse(events[0]);
+      const firstChunk = JSON.parse(dataEvents[0]);
       expect(firstChunk.object).toBe("chat.completion.chunk");
       expect(firstChunk.choices[0].delta.content).toBeDefined();
       expect(firstChunk.choices[0].finish_reason).toBeNull();
+
+      // Custom usage event should be present at the end of the stream
+      const usageEvent = rawEvents.find((s) => s.startsWith("event: usage"));
+      expect(usageEvent).toBeDefined();
+      const usageDataLine = usageEvent!.split("\n").find((l) => l.startsWith("data: "));
+      const usageData = JSON.parse(usageDataLine!.replace(/^data: /, ""));
+      expect(usageData.tokensIn).toBe(MOCK_USAGE.prompt_tokens);
+      expect(usageData.tokensOut).toBe(MOCK_USAGE.completion_tokens);
+      expect(usageData.cost).toBeGreaterThan(0);
     });
 
     it("calls AI with the correct model and gateway", async () => {
@@ -240,10 +264,10 @@ describe("Messages API", () => {
       expect(body.data[0].content).toBe("Test message");
       expect(body.data[1].role).toBe("assistant");
       expect(body.data[1].content).toBe(MOCK_RESPONSE);
-      // Tokens and cost are zero placeholders for this phase
-      expect(body.data[1].tokensIn).toBe(0);
-      expect(body.data[1].tokensOut).toBe(0);
-      expect(body.data[1].cost).toBe(0);
+      // Real usage data extracted from SSE stream via TransformStream
+      expect(body.data[1].tokensIn).toBe(MOCK_USAGE.prompt_tokens);
+      expect(body.data[1].tokensOut).toBe(MOCK_USAGE.completion_tokens);
+      expect(body.data[1].cost).toBeGreaterThan(0);
     });
 
     it("includes conversation history in AI call", async () => {

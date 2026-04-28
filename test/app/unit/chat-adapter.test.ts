@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   parseSSEChunk,
+  parseUsageData,
   readSSELines,
   chatModelAdapter,
   setResolveChatId,
+  setUsageCallback,
 } from "../../../src/app/lib/chat-adapter";
 import type { ThreadMessage } from "@assistant-ui/react";
 
@@ -41,6 +43,41 @@ describe("parseSSEChunk", () => {
   it("handles missing choices", () => {
     const json = JSON.stringify({ id: "test" });
     expect(parseSSEChunk(`data: ${json}`)).toEqual({ content: undefined, done: false });
+  });
+});
+
+// --- parseUsageData ---
+
+describe("parseUsageData", () => {
+  it("parses valid usage data", () => {
+    const json = JSON.stringify({ tokensIn: 42, tokensOut: 128, cost: 0.00187 });
+    const result = parseUsageData(`data: ${json}`);
+    expect(result).toEqual({ tokensIn: 42, tokensOut: 128, cost: 0.00187 });
+  });
+
+  it("returns null for non-data lines", () => {
+    expect(parseUsageData("event: usage")).toBeNull();
+    expect(parseUsageData("")).toBeNull();
+  });
+
+  it("returns null for malformed JSON", () => {
+    expect(parseUsageData("data: {bad-json}")).toBeNull();
+  });
+
+  it("returns null when tokensIn is missing", () => {
+    const json = JSON.stringify({ tokensOut: 10, cost: 0.001 });
+    expect(parseUsageData(`data: ${json}`)).toBeNull();
+  });
+
+  it("returns null when tokensOut is missing", () => {
+    const json = JSON.stringify({ tokensIn: 10, cost: 0.001 });
+    expect(parseUsageData(`data: ${json}`)).toBeNull();
+  });
+
+  it("defaults cost to 0 when not present", () => {
+    const json = JSON.stringify({ tokensIn: 10, tokensOut: 20 });
+    const result = parseUsageData(`data: ${json}`);
+    expect(result).toEqual({ tokensIn: 10, tokensOut: 20, cost: 0 });
   });
 });
 
@@ -289,5 +326,70 @@ describe("chatModelAdapter", () => {
         // consume
       }
     }).rejects.toThrow("Response body is null");
+  });
+
+  it("handles custom usage event and calls usage callback", async () => {
+    const sseEvents = [
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: null }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`,
+      "data: [DONE]\n\n",
+      `event: usage\ndata: ${JSON.stringify({ tokensIn: 42, tokensOut: 128, cost: 0.00187 })}\n\n`,
+    ];
+
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(makeSSEResponse(sseEvents));
+
+    let receivedUsage: { chatId: string; usage: { tokensIn: number; tokensOut: number; cost: number } } | null = null;
+    setUsageCallback((chatId, usage) => {
+      receivedUsage = { chatId, usage };
+    });
+
+    const results: Array<{ content: Array<{ type: string; text: string }> }> = [];
+    const gen = chatModelAdapter.run!({
+      messages: [makeMessage("Hello")],
+      abortSignal: new AbortController().signal,
+      context: {} as never,
+      runConfig: {},
+    });
+
+    for await (const result of gen as AsyncIterable<{ content: Array<{ type: string; text: string }> }>) {
+      results.push(result);
+    }
+
+    // Content should be streamed
+    expect(results).toHaveLength(1);
+    expect(results[0].content[0].text).toBe("Hi");
+
+    // Usage callback should have been called
+    expect(receivedUsage).not.toBeNull();
+    expect(receivedUsage!.chatId).toBe("chat-123");
+    expect(receivedUsage!.usage.tokensIn).toBe(42);
+    expect(receivedUsage!.usage.tokensOut).toBe(128);
+    expect(receivedUsage!.usage.cost).toBe(0.00187);
+  });
+
+  it("ignores usage event when no callback is set", async () => {
+    const sseEvents = [
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: null }] })}\n\n`,
+      "data: [DONE]\n\n",
+      `event: usage\ndata: ${JSON.stringify({ tokensIn: 10, tokensOut: 20, cost: 0.001 })}\n\n`,
+    ];
+
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(makeSSEResponse(sseEvents));
+    setUsageCallback(null as never);
+
+    const results: unknown[] = [];
+    const gen = chatModelAdapter.run!({
+      messages: [makeMessage("Hi")],
+      abortSignal: new AbortController().signal,
+      context: {} as never,
+      runConfig: {},
+    });
+
+    for await (const result of gen as AsyncIterable<unknown>) {
+      results.push(result);
+    }
+
+    // Should still stream content without error
+    expect(results).toHaveLength(1);
   });
 });

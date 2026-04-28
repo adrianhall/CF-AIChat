@@ -25,6 +25,9 @@
   --color-hover-overlay: rgba(68, 71, 70, 0.08);
   --color-composer-shadow: rgba(0, 0, 0, 0.16);
   --color-border: #dadce0;
+  --color-stats-bar-bg: #f0f2f5;
+  --color-tooltip-bg: #2d2d2d;
+  --color-tooltip-text: #ffffff;
 }
 
 .dark {
@@ -42,6 +45,9 @@
   --color-hover-overlay: rgba(196, 199, 197, 0.08);
   --color-composer-shadow: rgba(0, 0, 0, 0.5);
   --color-border: #3c4043;
+  --color-stats-bar-bg: #1e1f20;
+  --color-tooltip-bg: #3c4043;
+  --color-tooltip-text: #e3e3e3;
 }
 
 /* Base resets */

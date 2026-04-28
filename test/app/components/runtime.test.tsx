@@ -6,6 +6,7 @@ import {
   loadThreadHistory,
 } from "../../../src/app/providers/runtime";
 import { ModelProvider } from "../../../src/app/providers/model";
+import { UsageProvider } from "../../../src/app/providers/usage";
 import type { ApiChat, ApiMessage } from "../../../src/app/lib/thread-adapter";
 
 function makePaginated<T>(data: T[], page = 1, totalPages = 1, totalItems?: number) {
@@ -19,7 +20,9 @@ function makePaginated<T>(data: T[], page = 1, totalPages = 1, totalItems?: numb
 function Wrapper({ children }: { children: React.ReactNode }) {
   return (
     <ModelProvider>
-      <ChatRuntimeProvider>{children}</ChatRuntimeProvider>
+      <UsageProvider>
+        <ChatRuntimeProvider>{children}</ChatRuntimeProvider>
+      </UsageProvider>
     </ModelProvider>
   );
 }
@@ -147,8 +150,9 @@ describe("loadThreadHistory", () => {
   });
 
   it("returns without fetching when remoteId is undefined", async () => {
-    const repo = await loadThreadHistory(undefined);
+    const { repo, apiMessages } = await loadThreadHistory(undefined);
     expect(repo).toBeDefined();
+    expect(apiMessages).toEqual([]);
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled();
   });
 
@@ -180,8 +184,10 @@ describe("loadThreadHistory", () => {
       Response.json(makePaginated(messages, 1, 1, 2)),
     );
 
-    const repo = await loadThreadHistory("chat-1");
+    const { repo, apiMessages } = await loadThreadHistory("chat-1");
     expect(repo).toBeDefined();
+    expect(apiMessages).toHaveLength(2);
+    expect(apiMessages[1].tokensIn).toBe(5);
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledWith(
       "/api/chats/chat-1/messages?page=last",
       undefined,
@@ -193,7 +199,8 @@ describe("loadThreadHistory", () => {
       new Response(null, { status: 404 }),
     );
 
-    const repo = await loadThreadHistory("missing-chat");
+    const { repo, apiMessages } = await loadThreadHistory("missing-chat");
     expect(repo).toBeDefined();
+    expect(apiMessages).toEqual([]);
   });
 });

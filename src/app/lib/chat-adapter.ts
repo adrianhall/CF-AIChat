@@ -1,6 +1,13 @@
 import type { ChatModelAdapter, ChatModelRunResult } from "@assistant-ui/react";
 import { apiFetch } from "./api";
 
+/** Billing metadata received from the backend's custom SSE event. */
+export interface UsageData {
+  tokensIn: number;
+  tokensOut: number;
+  cost: number;
+}
+
 /**
  * Parse a single SSE `data: ...` line into a typed chunk object.
  * Returns `null` for the `[DONE]` sentinel or non-parseable lines.
@@ -14,6 +21,28 @@ export function parseSSEChunk(line: string): { content?: string; done: boolean }
     const chunk = JSON.parse(payload);
     const delta = chunk?.choices?.[0]?.delta;
     return { content: delta?.content ?? undefined, done: false };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse a usage metadata `data:` line from the custom `event: usage` SSE event.
+ * Returns the usage data or null if unparseable.
+ */
+export function parseUsageData(line: string): UsageData | null {
+  if (!line.startsWith("data: ")) return null;
+  const payload = line.slice("data: ".length).trim();
+  try {
+    const parsed = JSON.parse(payload);
+    if (typeof parsed.tokensIn === "number" && typeof parsed.tokensOut === "number") {
+      return {
+        tokensIn: parsed.tokensIn,
+        tokensOut: parsed.tokensOut,
+        cost: parsed.cost ?? 0,
+      };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -73,8 +102,24 @@ export function setResolveChatId(fn: ResolveChatId) {
 }
 
 /**
+ * Callback to publish usage data after a message stream completes.
+ * Set by the UsageProvider via `setUsageCallback()`.
+ */
+type UsageCallback = (chatId: string, usage: UsageData) => void;
+
+let _onUsage: UsageCallback | null = null;
+
+/** Called by the UsageProvider to inject the usage callback. */
+export function setUsageCallback(fn: UsageCallback) {
+  _onUsage = fn;
+}
+
+/**
  * ChatModelAdapter that sends the user's latest message to the backend
  * and streams the response as OpenAI-compatible SSE events.
+ *
+ * Handles the custom `event: usage` metadata event injected by the backend
+ * to capture per-message billing data.
  */
 export const chatModelAdapter: ChatModelAdapter = {
   async *run({ messages, abortSignal }): AsyncGenerator<ChatModelRunResult> {
@@ -108,15 +153,44 @@ export const chatModelAdapter: ChatModelAdapter = {
     }
 
     let fullText = "";
+    let pendingEventType = "";
+    let usageData: UsageData | null = null;
+    let contentDone = false;
 
     for await (const line of readSSELines(response.body, abortSignal)) {
+      // Track custom SSE event types (e.g., "event: usage")
+      if (line.startsWith("event: ")) {
+        pendingEventType = line.slice(7).trim();
+        continue;
+      }
+
+      // Handle custom usage metadata event
+      if (pendingEventType === "usage") {
+        usageData = parseUsageData(line);
+        pendingEventType = "";
+        continue;
+      }
+      pendingEventType = "";
+
+      // After [DONE], keep reading for custom events (usage metadata)
+      if (contentDone) continue;
+
+      // Handle normal data events
       const parsed = parseSSEChunk(line);
       if (!parsed) continue;
-      if (parsed.done) break;
+      if (parsed.done) {
+        contentDone = true;
+        continue;
+      }
       if (parsed.content) {
         fullText += parsed.content;
         yield { content: [{ type: "text", text: fullText }] };
       }
+    }
+
+    // Notify the usage store if we received billing data
+    if (usageData && _onUsage) {
+      _onUsage(chatId, usageData);
     }
   },
 };

@@ -8,6 +8,7 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { createAssistantStream } from "assistant-stream";
+import { UsageProvider } from "../../../src/app/providers/usage";
 
 /**
  * A no-op chat model adapter for testing. Returns a static response.
@@ -32,7 +33,11 @@ export function TestRuntimeProvider({
   const runtime = useLocalRuntime(testAdapter, {
     initialMessages,
   });
-  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
+  return (
+    <UsageProvider>
+      <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>
+    </UsageProvider>
+  );
 }
 
 /** Metadata for a seeded thread in the test runtime. */
@@ -94,5 +99,9 @@ export function TestThreadListRuntimeProvider({
     adapter,
   });
 
-  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
+  return (
+    <UsageProvider>
+      <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>
+    </UsageProvider>
+  );
 }

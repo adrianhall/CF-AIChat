@@ -9,11 +9,32 @@ import {
   useAuiState,
 } from "@assistant-ui/react";
 import { Pencil1Icon, ReloadIcon } from "@radix-ui/react-icons";
-import { CopyIcon, SendHorizonal, Square, ThumbsDown, ThumbsUp, ChevronDown } from "lucide-react";
+import {
+  CopyIcon,
+  SendHorizonal,
+  Square,
+  ThumbsDown,
+  ThumbsUp,
+  ChevronDown,
+  Info,
+} from "lucide-react";
 import { MarkdownText } from "./markdown-text";
 import { CloudflareIcon } from "./icons/cloudflare";
 import { useModel } from "../providers/model";
+import { useUsage, type ChatAggregateStats } from "../providers/usage";
 import { updateChatModel, type ModelId } from "../lib/thread-adapter";
+
+/** Format a cost value as a human-readable USD string. */
+export function formatCost(cost: number): string {
+  if (cost === 0) return "$0.00";
+  if (cost < 0.01) return `$${cost.toFixed(4)}`;
+  return `$${cost.toFixed(2)}`;
+}
+
+/** Format a token count with thousands separator. */
+export function formatTokens(n: number): string {
+  return n.toLocaleString();
+}
 
 export const ChatThread: FC = () => {
   return (
@@ -32,7 +53,8 @@ export const ChatThread: FC = () => {
       </ThreadPrimitive.Empty>
 
       <AuiIf condition={(s) => s.thread.isEmpty === false}>
-        <ThreadPrimitive.Viewport className="flex grow flex-col overflow-y-scroll pt-16">
+        <ChatStatsBar />
+        <ThreadPrimitive.Viewport className="flex grow flex-col overflow-y-scroll pt-4">
           <ThreadPrimitive.Messages components={{ Message: ChatMessage }} />
         </ThreadPrimitive.Viewport>
         <div className="space-y-2">
@@ -43,6 +65,38 @@ export const ChatThread: FC = () => {
         </div>
       </AuiIf>
     </ThreadPrimitive.Root>
+  );
+};
+
+export const ChatStatsBar: FC = () => {
+  const { chatStats } = useUsage();
+  const hasData = chatStats.messageCount > 0 && (chatStats.tokensIn > 0 || chatStats.tokensOut > 0);
+
+  if (!hasData) return null;
+
+  return (
+    <div
+      data-testid="chat-stats-bar"
+      className="flex items-center justify-center gap-4 border-b border-[var(--color-border)] bg-[var(--color-stats-bar-bg)] px-4 py-1.5 text-xs text-[var(--color-text-subtle)]"
+    >
+      <span>
+        Tokens: {formatTokens(chatStats.tokensIn)} in / {formatTokens(chatStats.tokensOut)} out
+      </span>
+      <span aria-hidden="true">·</span>
+      <span>Cost: {formatCost(chatStats.totalCost)}</span>
+    </div>
+  );
+};
+
+export const ChatStatsBarContent: FC<{ chatStats: ChatAggregateStats }> = ({ chatStats }) => {
+  return (
+    <>
+      <span>
+        Tokens: {formatTokens(chatStats.tokensIn)} in / {formatTokens(chatStats.tokensOut)} out
+      </span>
+      <span aria-hidden="true">·</span>
+      <span>Cost: {formatCost(chatStats.totalCost)}</span>
+    </>
   );
 };
 
@@ -159,7 +213,31 @@ export const ModelSelector: FC = () => {
 const actionBtnClass =
   "flex size-8 items-center justify-center rounded-full text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-hover-overlay)]";
 
+export const MessageInfoBadge: FC<{ tokensIn: number; tokensOut: number; cost: number }> = ({
+  tokensIn,
+  tokensOut,
+  cost,
+}) => {
+  return (
+    <span className="group/info relative inline-flex">
+      <button type="button" aria-label="Message usage info" className={actionBtnClass}>
+        <Info width={14} height={14} />
+      </button>
+      <div
+        role="tooltip"
+        className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[var(--color-tooltip-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--color-tooltip-text)] opacity-0 shadow-lg transition-opacity group-hover/info:opacity-100"
+      >
+        <div>Tokens in: {formatTokens(tokensIn)}</div>
+        <div>Tokens out: {formatTokens(tokensOut)}</div>
+        <div>Cost: {formatCost(cost)}</div>
+      </div>
+    </span>
+  );
+};
+
 const ChatMessage: FC = () => {
+  const { latestUsage } = useUsage();
+
   return (
     <MessagePrimitive.Root className="group/message relative mx-auto mb-4 flex w-full max-w-3xl flex-col pb-0.5">
       <AuiIf condition={(s) => s.message.role === "user"}>
@@ -200,6 +278,15 @@ const ChatMessage: FC = () => {
               <ActionBarPrimitive.Copy className={actionBtnClass}>
                 <CopyIcon width={14} height={14} />
               </ActionBarPrimitive.Copy>
+              <AuiIf condition={(s) => s.message.isLast}>
+                {latestUsage && (
+                  <MessageInfoBadge
+                    tokensIn={latestUsage.tokensIn}
+                    tokensOut={latestUsage.tokensOut}
+                    cost={latestUsage.cost}
+                  />
+                )}
+              </AuiIf>
             </ActionBarPrimitive.Root>
           </div>
         </div>

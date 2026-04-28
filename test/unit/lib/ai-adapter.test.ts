@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import {
   collectSSEContent,
   streamAIChat,
+  createUsageTransformStream,
+  calculateCost,
+  MODEL_COSTS,
   HARDCODED_MODEL,
   type ChatMessage,
 } from "../../../src/lib/ai-adapter";
@@ -19,7 +22,7 @@ function makeStream(chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
-/** Helper: build an SSE data line from a delta content string. */
+/** Helper: build an SSE data line from a delta content string (no usage). */
 function deltaLine(content: string): string {
   return `data: ${JSON.stringify({
     id: "test-id",
@@ -30,8 +33,53 @@ function deltaLine(content: string): string {
   })}\n\n`;
 }
 
+/**
+ * Helper: build an SSE data line with delta content AND usage data,
+ * matching the real Workers AI format discovered in the research spike.
+ */
+function deltaLineWithUsage(
+  content: string,
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+): string {
+  return `data: ${JSON.stringify({
+    id: "test-id",
+    object: "chat.completion.chunk",
+    created: 1700000000,
+    model: HARDCODED_MODEL,
+    choices: [{ index: 0, delta: { content }, finish_reason: null }],
+    usage,
+  })}\n\n`;
+}
+
+/** Helper: build a final SSE chunk with finish_reason and usage. */
+function finalChunkWithUsage(
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+): string {
+  return `data: ${JSON.stringify({
+    id: "test-id",
+    object: "chat.completion.chunk",
+    created: 1700000000,
+    model: HARDCODED_MODEL,
+    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+    usage,
+  })}\n\n`;
+}
+
 /** Helper: build a [DONE] SSE sentinel. */
 const DONE_LINE = "data: [DONE]\n\n";
+
+/** Helper: consume a ReadableStream and return full text. */
+async function drainStream(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value);
+  }
+  return text;
+}
 
 describe("ai-adapter", () => {
   describe("collectSSEContent", () => {
@@ -141,6 +189,123 @@ describe("ai-adapter", () => {
     });
   });
 
+  describe("calculateCost", () => {
+    it("returns cost based on model pricing table", () => {
+      const cost = calculateCost(HARDCODED_MODEL, 100, 200);
+      const pricing = MODEL_COSTS[HARDCODED_MODEL]!;
+      const expected = 100 * pricing.perTokenIn + 200 * pricing.perTokenOut;
+      expect(cost).toBeCloseTo(expected, 12);
+    });
+
+    it("uses default pricing for unknown models", () => {
+      const cost = calculateCost("unknown/model", 100, 200);
+      expect(cost).toBeGreaterThan(0);
+    });
+
+    it("returns 0 for zero tokens", () => {
+      expect(calculateCost(HARDCODED_MODEL, 0, 0)).toBe(0);
+    });
+  });
+
+  describe("createUsageTransformStream", () => {
+    it("passes through SSE events unchanged", async () => {
+      const input = makeStream([deltaLine("hello"), DONE_LINE]);
+      const { transform } = createUsageTransformStream(HARDCODED_MODEL);
+
+      const output = await drainStream(input.pipeThrough(transform));
+
+      // Original events should be present
+      expect(output).toContain('"delta":{"content":"hello"}');
+      expect(output).toContain("[DONE]");
+    });
+
+    it("appends usage metadata event at the end", async () => {
+      const input = makeStream([
+        deltaLineWithUsage("hi", { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }),
+        DONE_LINE,
+      ]);
+      const { transform } = createUsageTransformStream(HARDCODED_MODEL);
+
+      const output = await drainStream(input.pipeThrough(transform));
+
+      // Should contain the custom usage event
+      expect(output).toContain("event: usage");
+      expect(output).toContain('"tokensIn":10');
+      expect(output).toContain('"tokensOut":5');
+      expect(output).toContain('"cost":');
+    });
+
+    it("extracts usage from SSE events into completion", async () => {
+      const usage = { prompt_tokens: 131, completion_tokens: 772, total_tokens: 903 };
+      const input = makeStream([
+        deltaLineWithUsage("Hello", { prompt_tokens: 131, completion_tokens: 10, total_tokens: 141 }),
+        deltaLineWithUsage(" world", usage),
+        DONE_LINE,
+      ]);
+      const { transform, completion } = createUsageTransformStream(HARDCODED_MODEL);
+
+      await drainStream(input.pipeThrough(transform));
+      const result = await completion;
+
+      expect(result.content).toBe("Hello world");
+      // Should use the LAST usage data (most complete)
+      expect(result.tokensIn).toBe(131);
+      expect(result.tokensOut).toBe(772);
+      expect(result.cost).toBeGreaterThan(0);
+    });
+
+    it("resolves completion with zero tokens when no usage in stream", async () => {
+      const input = makeStream([deltaLine("text"), DONE_LINE]);
+      const { transform, completion } = createUsageTransformStream(HARDCODED_MODEL);
+
+      await drainStream(input.pipeThrough(transform));
+      const result = await completion;
+
+      expect(result.content).toBe("text");
+      expect(result.tokensIn).toBe(0);
+      expect(result.tokensOut).toBe(0);
+      expect(result.cost).toBe(0);
+    });
+
+    it("handles final chunk with finish_reason and usage", async () => {
+      const usage = { prompt_tokens: 50, completion_tokens: 100, total_tokens: 150 };
+      const input = makeStream([
+        deltaLine("content"),
+        finalChunkWithUsage(usage),
+        DONE_LINE,
+      ]);
+      const { transform, completion } = createUsageTransformStream(HARDCODED_MODEL);
+
+      await drainStream(input.pipeThrough(transform));
+      const result = await completion;
+
+      expect(result.tokensIn).toBe(50);
+      expect(result.tokensOut).toBe(100);
+    });
+
+    it("handles partial line buffering across chunk boundaries", async () => {
+      const fullLine = deltaLineWithUsage("buffered", {
+        prompt_tokens: 20,
+        completion_tokens: 30,
+        total_tokens: 50,
+      });
+      const midpoint = Math.floor(fullLine.length / 2);
+      const input = makeStream([
+        fullLine.slice(0, midpoint),
+        fullLine.slice(midpoint),
+        DONE_LINE,
+      ]);
+      const { transform, completion } = createUsageTransformStream(HARDCODED_MODEL);
+
+      await drainStream(input.pipeThrough(transform));
+      const result = await completion;
+
+      expect(result.content).toBe("buffered");
+      expect(result.tokensIn).toBe(20);
+      expect(result.tokensOut).toBe(30);
+    });
+  });
+
   describe("streamAIChat", () => {
     function createMockAI(stream: ReadableStream<Uint8Array>) {
       return { run: vi.fn().mockResolvedValue(stream) } as unknown as Ai;
@@ -181,17 +346,11 @@ describe("ai-adapter", () => {
 
       expect(stream).toBeInstanceOf(ReadableStream);
 
-      // Verify we can read the stream and it contains SSE data
-      const reader = stream.getReader();
-      const decoder = new TextDecoder();
-      let text = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        text += decoder.decode(value);
-      }
+      const text = await drainStream(stream);
       expect(text).toContain("response");
       expect(text).toContain("[DONE]");
+      // Should also contain the injected usage event
+      expect(text).toContain("event: usage");
     });
 
     it("completion resolves with accumulated content", async () => {
@@ -209,17 +368,37 @@ describe("ai-adapter", () => {
         sampleMessages,
       );
 
-      // Must consume the client stream for tee() to drain
-      const reader = stream.getReader();
-      while (!(await reader.read()).done) {
-        /* drain */
-      }
+      // Must consume the client stream for the transform to drain
+      await drainStream(stream);
 
       const result = await completion;
       expect(result.content).toBe("Hello world");
     });
 
-    it("completion returns zero tokens and cost", async () => {
+    it("completion returns real tokens and cost when usage present in stream", async () => {
+      const usage = { prompt_tokens: 42, completion_tokens: 128, total_tokens: 170 };
+      const fakeStream = makeStream([
+        deltaLineWithUsage("text", usage),
+        DONE_LINE,
+      ]);
+      const mockAI = createMockAI(fakeStream);
+
+      const { stream, completion } = await streamAIChat(
+        mockAI,
+        "gw",
+        "dynamic/fast",
+        sampleMessages,
+      );
+
+      await drainStream(stream);
+
+      const result = await completion;
+      expect(result.tokensIn).toBe(42);
+      expect(result.tokensOut).toBe(128);
+      expect(result.cost).toBeGreaterThan(0);
+    });
+
+    it("completion returns zero tokens when no usage in stream", async () => {
       const fakeStream = makeStream([deltaLine("text"), DONE_LINE]);
       const mockAI = createMockAI(fakeStream);
 
@@ -230,10 +409,7 @@ describe("ai-adapter", () => {
         sampleMessages,
       );
 
-      const reader = stream.getReader();
-      while (!(await reader.read()).done) {
-        /* drain */
-      }
+      await drainStream(stream);
 
       const result = await completion;
       expect(result.tokensIn).toBe(0);
