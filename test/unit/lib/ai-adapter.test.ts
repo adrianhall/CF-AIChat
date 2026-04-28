@@ -3,8 +3,7 @@ import {
   collectSSEContent,
   streamAIChat,
   createUsageTransformStream,
-  calculateCost,
-  MODEL_COSTS,
+  fetchGatewayBilling,
   HARDCODED_MODEL,
   type ChatMessage,
 } from "../../../src/lib/ai-adapter";
@@ -22,7 +21,7 @@ function makeStream(chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
-/** Helper: build an SSE data line from a delta content string (no usage). */
+/** Helper: build an SSE data line from a delta content string. */
 function deltaLine(content: string): string {
   return `data: ${JSON.stringify({
     id: "test-id",
@@ -30,38 +29,6 @@ function deltaLine(content: string): string {
     created: 1700000000,
     model: HARDCODED_MODEL,
     choices: [{ index: 0, delta: { content }, finish_reason: null }],
-  })}\n\n`;
-}
-
-/**
- * Helper: build an SSE data line with delta content AND usage data,
- * matching the real Workers AI format discovered in the research spike.
- */
-function deltaLineWithUsage(
-  content: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
-): string {
-  return `data: ${JSON.stringify({
-    id: "test-id",
-    object: "chat.completion.chunk",
-    created: 1700000000,
-    model: HARDCODED_MODEL,
-    choices: [{ index: 0, delta: { content }, finish_reason: null }],
-    usage,
-  })}\n\n`;
-}
-
-/** Helper: build a final SSE chunk with finish_reason and usage. */
-function finalChunkWithUsage(
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
-): string {
-  return `data: ${JSON.stringify({
-    id: "test-id",
-    object: "chat.completion.chunk",
-    created: 1700000000,
-    model: HARDCODED_MODEL,
-    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-    usage,
   })}\n\n`;
 }
 
@@ -79,6 +46,38 @@ async function drainStream(stream: ReadableStream<Uint8Array>): Promise<string> 
     text += decoder.decode(value);
   }
   return text;
+}
+
+/** Helper: create a mock Ai binding with gateway log support. */
+function createMockAiBinding(
+  stream: ReadableStream<Uint8Array>,
+  logData?: { tokens_in?: number; tokens_out?: number; cost?: number },
+): Ai {
+  const logId = logData ? "mock-log-id" : undefined;
+  return {
+    run: vi.fn().mockResolvedValue(stream),
+    aiGatewayLogId: logId,
+    gateway: vi.fn().mockReturnValue({
+      getLog: vi.fn().mockResolvedValue({
+        id: logId ?? "",
+        provider: "workers-ai",
+        model: HARDCODED_MODEL,
+        path: "/",
+        duration: 100,
+        status_code: 200,
+        success: true,
+        cached: false,
+        tokens_in: logData?.tokens_in ?? 0,
+        tokens_out: logData?.tokens_out ?? 0,
+        cost: logData?.cost ?? 0,
+        request_size: 100,
+        request_head_complete: true,
+        response_size: 200,
+        response_head_complete: true,
+        created_at: new Date(),
+      }),
+    }),
+  } as unknown as Ai;
 }
 
 describe("ai-adapter", () => {
@@ -189,28 +188,70 @@ describe("ai-adapter", () => {
     });
   });
 
-  describe("calculateCost", () => {
-    it("returns cost based on model pricing table", () => {
-      const cost = calculateCost(HARDCODED_MODEL, 100, 200);
-      const pricing = MODEL_COSTS[HARDCODED_MODEL]!;
-      const expected = 100 * pricing.perTokenIn + 200 * pricing.perTokenOut;
-      expect(cost).toBeCloseTo(expected, 12);
+  describe("fetchGatewayBilling", () => {
+    it("returns billing data from the gateway log", async () => {
+      const mockAi = createMockAiBinding(makeStream([]), {
+        tokens_in: 100,
+        tokens_out: 200,
+        cost: 0.005,
+      });
+
+      const result = await fetchGatewayBilling(mockAi, "test-gw");
+
+      expect(result.tokensIn).toBe(100);
+      expect(result.tokensOut).toBe(200);
+      expect(result.cost).toBe(0.005);
+      expect(mockAi.gateway).toHaveBeenCalledWith("test-gw");
     });
 
-    it("uses default pricing for unknown models", () => {
-      const cost = calculateCost("unknown/model", 100, 200);
-      expect(cost).toBeGreaterThan(0);
+    it("returns zeros when aiGatewayLogId is undefined", async () => {
+      const mockAi = {
+        aiGatewayLogId: undefined,
+        gateway: vi.fn(),
+      } as unknown as Ai;
+
+      const result = await fetchGatewayBilling(mockAi, "test-gw");
+
+      expect(result).toEqual({ tokensIn: 0, tokensOut: 0, cost: 0 });
+      expect(mockAi.gateway).not.toHaveBeenCalled();
     });
 
-    it("returns 0 for zero tokens", () => {
-      expect(calculateCost(HARDCODED_MODEL, 0, 0)).toBe(0);
+    it("returns zeros when getLog throws", async () => {
+      const mockAi = {
+        aiGatewayLogId: "some-log-id",
+        gateway: vi.fn().mockReturnValue({
+          getLog: vi.fn().mockRejectedValue(new Error("not found")),
+        }),
+      } as unknown as Ai;
+
+      const result = await fetchGatewayBilling(mockAi, "test-gw");
+
+      expect(result).toEqual({ tokensIn: 0, tokensOut: 0, cost: 0 });
+    });
+
+    it("handles null fields in the log gracefully", async () => {
+      const mockAi = {
+        aiGatewayLogId: "log-id",
+        gateway: vi.fn().mockReturnValue({
+          getLog: vi.fn().mockResolvedValue({
+            tokens_in: null,
+            tokens_out: null,
+            cost: null,
+          }),
+        }),
+      } as unknown as Ai;
+
+      const result = await fetchGatewayBilling(mockAi, "test-gw");
+
+      expect(result).toEqual({ tokensIn: 0, tokensOut: 0, cost: 0 });
     });
   });
 
   describe("createUsageTransformStream", () => {
     it("passes through SSE events unchanged", async () => {
+      const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 10, tokens_out: 20, cost: 0.001 });
       const input = makeStream([deltaLine("hello"), DONE_LINE]);
-      const { transform } = createUsageTransformStream(HARDCODED_MODEL);
+      const { transform } = createUsageTransformStream(mockAi, "test-gw");
 
       const output = await drainStream(input.pipeThrough(transform));
 
@@ -219,44 +260,40 @@ describe("ai-adapter", () => {
       expect(output).toContain("[DONE]");
     });
 
-    it("appends usage metadata event at the end", async () => {
-      const input = makeStream([
-        deltaLineWithUsage("hi", { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }),
-        DONE_LINE,
-      ]);
-      const { transform } = createUsageTransformStream(HARDCODED_MODEL);
+    it("appends usage metadata event from gateway log", async () => {
+      const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 42, tokens_out: 128, cost: 0.003 });
+      const input = makeStream([deltaLine("hi"), DONE_LINE]);
+      const { transform } = createUsageTransformStream(mockAi, "test-gw");
 
       const output = await drainStream(input.pipeThrough(transform));
 
-      // Should contain the custom usage event
       expect(output).toContain("event: usage");
-      expect(output).toContain('"tokensIn":10');
-      expect(output).toContain('"tokensOut":5');
-      expect(output).toContain('"cost":');
+      expect(output).toContain('"tokensIn":42');
+      expect(output).toContain('"tokensOut":128');
+      expect(output).toContain('"cost":0.003');
     });
 
-    it("extracts usage from SSE events into completion", async () => {
-      const usage = { prompt_tokens: 131, completion_tokens: 772, total_tokens: 903 };
-      const input = makeStream([
-        deltaLineWithUsage("Hello", { prompt_tokens: 131, completion_tokens: 10, total_tokens: 141 }),
-        deltaLineWithUsage(" world", usage),
-        DONE_LINE,
-      ]);
-      const { transform, completion } = createUsageTransformStream(HARDCODED_MODEL);
+    it("resolves completion with gateway billing data", async () => {
+      const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 50, tokens_out: 100, cost: 0.005 });
+      const input = makeStream([deltaLine("Hello"), deltaLine(" world"), DONE_LINE]);
+      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw");
 
       await drainStream(input.pipeThrough(transform));
       const result = await completion;
 
       expect(result.content).toBe("Hello world");
-      // Should use the LAST usage data (most complete)
-      expect(result.tokensIn).toBe(131);
-      expect(result.tokensOut).toBe(772);
-      expect(result.cost).toBeGreaterThan(0);
+      expect(result.tokensIn).toBe(50);
+      expect(result.tokensOut).toBe(100);
+      expect(result.cost).toBe(0.005);
     });
 
-    it("resolves completion with zero tokens when no usage in stream", async () => {
+    it("resolves with zeros when gateway log is unavailable", async () => {
+      const mockAi = {
+        aiGatewayLogId: undefined,
+        gateway: vi.fn(),
+      } as unknown as Ai;
       const input = makeStream([deltaLine("text"), DONE_LINE]);
-      const { transform, completion } = createUsageTransformStream(HARDCODED_MODEL);
+      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw");
 
       await drainStream(input.pipeThrough(transform));
       const result = await completion;
@@ -267,57 +304,35 @@ describe("ai-adapter", () => {
       expect(result.cost).toBe(0);
     });
 
-    it("handles final chunk with finish_reason and usage", async () => {
-      const usage = { prompt_tokens: 50, completion_tokens: 100, total_tokens: 150 };
-      const input = makeStream([
-        deltaLine("content"),
-        finalChunkWithUsage(usage),
-        DONE_LINE,
-      ]);
-      const { transform, completion } = createUsageTransformStream(HARDCODED_MODEL);
-
-      await drainStream(input.pipeThrough(transform));
-      const result = await completion;
-
-      expect(result.tokensIn).toBe(50);
-      expect(result.tokensOut).toBe(100);
-    });
-
     it("handles partial line buffering across chunk boundaries", async () => {
-      const fullLine = deltaLineWithUsage("buffered", {
-        prompt_tokens: 20,
-        completion_tokens: 30,
-        total_tokens: 50,
-      });
+      const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 20, tokens_out: 30, cost: 0.001 });
+      const fullLine = deltaLine("buffered");
       const midpoint = Math.floor(fullLine.length / 2);
       const input = makeStream([
         fullLine.slice(0, midpoint),
         fullLine.slice(midpoint),
         DONE_LINE,
       ]);
-      const { transform, completion } = createUsageTransformStream(HARDCODED_MODEL);
+      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw");
 
       await drainStream(input.pipeThrough(transform));
       const result = await completion;
 
       expect(result.content).toBe("buffered");
       expect(result.tokensIn).toBe(20);
-      expect(result.tokensOut).toBe(30);
     });
   });
 
   describe("streamAIChat", () => {
-    function createMockAI(stream: ReadableStream<Uint8Array>) {
-      return { run: vi.fn().mockResolvedValue(stream) } as unknown as Ai;
-    }
-
     const sampleMessages: ChatMessage[] = [
       { role: "user", content: "Hello" },
     ];
 
     it("calls ai.run with hardcoded model regardless of requested model", async () => {
-      const fakeStream = makeStream([deltaLine("hi"), DONE_LINE]);
-      const mockAI = createMockAI(fakeStream);
+      const mockAI = createMockAiBinding(
+        makeStream([deltaLine("hi"), DONE_LINE]),
+        { tokens_in: 5, tokens_out: 2, cost: 0.0001 },
+      );
 
       await streamAIChat(mockAI, "test-gw", "dynamic/fast", sampleMessages);
 
@@ -329,8 +344,10 @@ describe("ai-adapter", () => {
     });
 
     it("passes gateway name to ai.run options", async () => {
-      const fakeStream = makeStream([deltaLine("hi"), DONE_LINE]);
-      const mockAI = createMockAI(fakeStream);
+      const mockAI = createMockAiBinding(
+        makeStream([deltaLine("hi"), DONE_LINE]),
+        { tokens_in: 5, tokens_out: 2, cost: 0.0001 },
+      );
 
       await streamAIChat(mockAI, "my-gateway", "dynamic/normal", sampleMessages);
 
@@ -338,9 +355,11 @@ describe("ai-adapter", () => {
       expect(callArgs[2]).toEqual({ gateway: { id: "my-gateway" } });
     });
 
-    it("returns a readable stream for the client", async () => {
-      const fakeStream = makeStream([deltaLine("response"), DONE_LINE]);
-      const mockAI = createMockAI(fakeStream);
+    it("returns a readable stream for the client with usage event", async () => {
+      const mockAI = createMockAiBinding(
+        makeStream([deltaLine("response"), DONE_LINE]),
+        { tokens_in: 10, tokens_out: 15, cost: 0.0005 },
+      );
 
       const { stream } = await streamAIChat(mockAI, "gw", "dynamic/fast", sampleMessages);
 
@@ -349,17 +368,14 @@ describe("ai-adapter", () => {
       const text = await drainStream(stream);
       expect(text).toContain("response");
       expect(text).toContain("[DONE]");
-      // Should also contain the injected usage event
       expect(text).toContain("event: usage");
     });
 
     it("completion resolves with accumulated content", async () => {
-      const fakeStream = makeStream([
-        deltaLine("Hello"),
-        deltaLine(" world"),
-        DONE_LINE,
-      ]);
-      const mockAI = createMockAI(fakeStream);
+      const mockAI = createMockAiBinding(
+        makeStream([deltaLine("Hello"), deltaLine(" world"), DONE_LINE]),
+        { tokens_in: 10, tokens_out: 5, cost: 0.0003 },
+      );
 
       const { stream, completion } = await streamAIChat(
         mockAI,
@@ -368,20 +384,17 @@ describe("ai-adapter", () => {
         sampleMessages,
       );
 
-      // Must consume the client stream for the transform to drain
       await drainStream(stream);
 
       const result = await completion;
       expect(result.content).toBe("Hello world");
     });
 
-    it("completion returns real tokens and cost when usage present in stream", async () => {
-      const usage = { prompt_tokens: 42, completion_tokens: 128, total_tokens: 170 };
-      const fakeStream = makeStream([
-        deltaLineWithUsage("text", usage),
-        DONE_LINE,
-      ]);
-      const mockAI = createMockAI(fakeStream);
+    it("completion returns billing data from gateway log", async () => {
+      const mockAI = createMockAiBinding(
+        makeStream([deltaLine("text"), DONE_LINE]),
+        { tokens_in: 42, tokens_out: 128, cost: 0.00030252 },
+      );
 
       const { stream, completion } = await streamAIChat(
         mockAI,
@@ -395,12 +408,15 @@ describe("ai-adapter", () => {
       const result = await completion;
       expect(result.tokensIn).toBe(42);
       expect(result.tokensOut).toBe(128);
-      expect(result.cost).toBeGreaterThan(0);
+      expect(result.cost).toBe(0.00030252);
     });
 
-    it("completion returns zero tokens when no usage in stream", async () => {
-      const fakeStream = makeStream([deltaLine("text"), DONE_LINE]);
-      const mockAI = createMockAI(fakeStream);
+    it("completion returns zeros when gateway log unavailable", async () => {
+      const mockAI = {
+        run: vi.fn().mockResolvedValue(makeStream([deltaLine("text"), DONE_LINE])),
+        aiGatewayLogId: undefined,
+        gateway: vi.fn(),
+      } as unknown as Ai;
 
       const { stream, completion } = await streamAIChat(
         mockAI,
@@ -428,8 +444,10 @@ describe("ai-adapter", () => {
     });
 
     it("passes full message history to ai.run", async () => {
-      const fakeStream = makeStream([deltaLine("reply"), DONE_LINE]);
-      const mockAI = createMockAI(fakeStream);
+      const mockAI = createMockAiBinding(
+        makeStream([deltaLine("reply"), DONE_LINE]),
+        { tokens_in: 30, tokens_out: 10, cost: 0.001 },
+      );
 
       const history: ChatMessage[] = [
         { role: "user", content: "Hello" },

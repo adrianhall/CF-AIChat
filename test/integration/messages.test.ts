@@ -11,42 +11,33 @@ import app from "../../src/worker";
 // ---------------------------------------------------------------------------
 
 const MOCK_RESPONSE = "This is a mock AI response for testing";
-const MOCK_USAGE = { prompt_tokens: 42, completion_tokens: 128, total_tokens: 170 };
+/** Authoritative billing data returned by the mock AI Gateway log. */
+const MOCK_BILLING = { tokens_in: 42, tokens_out: 128, cost: 0.00030252 };
 
-/** Build an SSE-formatted ReadableStream that mimics Workers AI output with usage data. */
+/** Build an SSE-formatted ReadableStream that mimics Workers AI output. */
 function createMockAIStream(text: string): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const words = text.split(/\s+/);
   let sse = "";
-  let tokensSoFar = 0;
 
   for (let i = 0; i < words.length; i++) {
     const content = i === 0 ? words[i] : " " + words[i];
-    tokensSoFar++;
-    // Workers AI includes usage on every chunk (accumulating)
-    const chunkUsage = {
-      prompt_tokens: MOCK_USAGE.prompt_tokens,
-      completion_tokens: tokensSoFar,
-      total_tokens: MOCK_USAGE.prompt_tokens + tokensSoFar,
-    };
     sse += `data: ${JSON.stringify({
       id: "mock-ai-id",
       object: "chat.completion.chunk",
       created: 1700000000,
       model: HARDCODED_MODEL,
       choices: [{ index: 0, delta: { content }, finish_reason: null }],
-      usage: chunkUsage,
     })}\n\n`;
   }
 
-  // Final chunk with stop reason and final usage
+  // Final chunk with stop reason
   sse += `data: ${JSON.stringify({
     id: "mock-ai-id",
     object: "chat.completion.chunk",
     created: 1700000000,
     model: HARDCODED_MODEL,
     choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-    usage: MOCK_USAGE,
   })}\n\n`;
 
   sse += "data: [DONE]\n\n";
@@ -61,6 +52,27 @@ function createMockAIStream(text: string): ReadableStream<Uint8Array> {
 
 const mockAI = {
   run: vi.fn(() => Promise.resolve(createMockAIStream(MOCK_RESPONSE))),
+  aiGatewayLogId: "mock-log-id",
+  gateway: vi.fn().mockReturnValue({
+    getLog: vi.fn().mockResolvedValue({
+      id: "mock-log-id",
+      provider: "workers-ai",
+      model: HARDCODED_MODEL,
+      path: "/",
+      duration: 100,
+      status_code: 200,
+      success: true,
+      cached: false,
+      tokens_in: MOCK_BILLING.tokens_in,
+      tokens_out: MOCK_BILLING.tokens_out,
+      cost: MOCK_BILLING.cost,
+      request_size: 100,
+      request_head_complete: true,
+      response_size: 200,
+      response_head_complete: true,
+      created_at: new Date(),
+    }),
+  }),
 };
 
 /** Env proxy that delegates to the real test env but overrides AI bindings. */
@@ -196,9 +208,9 @@ describe("Messages API", () => {
       expect(usageEvent).toBeDefined();
       const usageDataLine = usageEvent!.split("\n").find((l) => l.startsWith("data: "));
       const usageData = JSON.parse(usageDataLine!.replace(/^data: /, ""));
-      expect(usageData.tokensIn).toBe(MOCK_USAGE.prompt_tokens);
-      expect(usageData.tokensOut).toBe(MOCK_USAGE.completion_tokens);
-      expect(usageData.cost).toBeGreaterThan(0);
+      expect(usageData.tokensIn).toBe(MOCK_BILLING.tokens_in);
+      expect(usageData.tokensOut).toBe(MOCK_BILLING.tokens_out);
+      expect(usageData.cost).toBe(MOCK_BILLING.cost);
     });
 
     it("calls AI with the correct model and gateway", async () => {
@@ -264,10 +276,10 @@ describe("Messages API", () => {
       expect(body.data[0].content).toBe("Test message");
       expect(body.data[1].role).toBe("assistant");
       expect(body.data[1].content).toBe(MOCK_RESPONSE);
-      // Real usage data extracted from SSE stream via TransformStream
-      expect(body.data[1].tokensIn).toBe(MOCK_USAGE.prompt_tokens);
-      expect(body.data[1].tokensOut).toBe(MOCK_USAGE.completion_tokens);
-      expect(body.data[1].cost).toBeGreaterThan(0);
+      // Authoritative billing data from AI Gateway log
+      expect(body.data[1].tokensIn).toBe(MOCK_BILLING.tokens_in);
+      expect(body.data[1].tokensOut).toBe(MOCK_BILLING.tokens_out);
+      expect(body.data[1].cost).toBe(MOCK_BILLING.cost);
     });
 
     it("includes conversation history in AI call", async () => {

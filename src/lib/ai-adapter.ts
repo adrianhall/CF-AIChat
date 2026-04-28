@@ -3,8 +3,9 @@
  *
  * Uses a TransformStream to simultaneously:
  *  1. Pass SSE events through to the client response.
- *  2. Collect the full response text and usage data (tokens, cost).
- *  3. Append a custom `event: usage` SSE event with billing metadata.
+ *  2. Collect the full response text.
+ *  3. After the stream ends, fetch authoritative billing data from the
+ *     AI Gateway log and append a custom `event: usage` SSE event.
  */
 
 /** A message in the conversation history. */
@@ -32,32 +33,6 @@ export interface AIStreamResult {
 /** The model to use for all AI calls (dynamic routing deferred to a later phase). */
 export const HARDCODED_MODEL = "@cf/zai-org/glm-4.7-flash";
 
-/** Usage data extracted from SSE events. */
-export interface SSEUsage {
-  prompt_tokens: number;
-  completion_tokens: number;
-  total_tokens: number;
-}
-
-/**
- * Per-token cost (USD) for Workers AI models.
- * Workers AI charges per "neuron" which maps roughly 1:1 to tokens.
- * Prices sourced from https://developers.cloudflare.com/workers-ai/platform/pricing/
- */
-export const MODEL_COSTS: Record<string, { perTokenIn: number; perTokenOut: number }> = {
-  "@cf/zai-org/glm-4.7-flash": { perTokenIn: 0.011e-6, perTokenOut: 0.011e-6 },
-  "@cf/meta/llama-3.3-70b-instruct-fp8-fast": { perTokenIn: 0.011e-6, perTokenOut: 0.011e-6 },
-  "@cf/openai/gpt-oss-120b": { perTokenIn: 0.011e-6, perTokenOut: 0.011e-6 },
-};
-
-const DEFAULT_COST = { perTokenIn: 0.011e-6, perTokenOut: 0.011e-6 };
-
-/** Calculate cost in USD from token counts and model pricing. */
-export function calculateCost(model: string, tokensIn: number, tokensOut: number): number {
-  const pricing = MODEL_COSTS[model] ?? DEFAULT_COST;
-  return tokensIn * pricing.perTokenIn + tokensOut * pricing.perTokenOut;
-}
-
 /**
  * Extract delta content from a single SSE data line.
  * Returns the content string, or empty string for non-content lines.
@@ -75,58 +50,52 @@ function extractDeltaContent(line: string): string {
 }
 
 /**
- * Extract usage data from a single SSE data line.
- * Returns the usage object if present, or null.
+ * Fetch billing data from the AI Gateway log.
+ *
+ * Uses `ai.aiGatewayLogId` (set after the most recent `ai.run()` call)
+ * to retrieve the authoritative token counts and cost from AI Gateway.
+ * Returns zeros on any failure so callers never reject.
  */
-function extractUsage(line: string): SSEUsage | null {
-  if (!line.startsWith("data: ")) return null;
-  const payload = line.slice("data: ".length).trim();
-  if (payload === "[DONE]") return null;
+export async function fetchGatewayBilling(
+  ai: Ai,
+  gatewayName: string,
+): Promise<{ tokensIn: number; tokensOut: number; cost: number }> {
   try {
-    const parsed = JSON.parse(payload);
-    if (parsed?.usage) {
-      return {
-        prompt_tokens: parsed.usage.prompt_tokens ?? 0,
-        completion_tokens: parsed.usage.completion_tokens ?? 0,
-        total_tokens: parsed.usage.total_tokens ?? 0,
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
+    const logId = ai.aiGatewayLogId;
+    if (!logId) return { tokensIn: 0, tokensOut: 0, cost: 0 };
 
-/**
- * Process buffered lines: extract delta content and usage, updating
- * the mutable accumulators.
- */
-function processLines(lines: string[], state: { content: string; usage: SSEUsage | null }): void {
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    state.content += extractDeltaContent(trimmed);
-    const usage = extractUsage(trimmed);
-    if (usage) state.usage = usage;
+    const log = await ai.gateway(gatewayName).getLog(logId);
+    return {
+      tokensIn: log.tokens_in ?? 0,
+      tokensOut: log.tokens_out ?? 0,
+      cost: log.cost ?? 0,
+    };
+  } catch {
+    return { tokensIn: 0, tokensOut: 0, cost: 0 };
   }
 }
 
 /**
  * Create a TransformStream that passes SSE events through to the client
- * while collecting content and usage data. After the upstream ends, it
- * appends a custom `event: usage` SSE event with billing metadata.
+ * while collecting the response text. After the upstream ends, it fetches
+ * billing data from the AI Gateway log and appends a custom `event: usage`
+ * SSE event with the authoritative token counts and cost.
  *
- * @param model  The model name (for cost calculation)
+ * @param ai           The Workers AI binding (needed for gateway log access)
+ * @param gatewayName  AI Gateway name
  * @returns The transform stream and a promise that resolves with the full result.
  */
-export function createUsageTransformStream(model: string): {
+export function createUsageTransformStream(
+  ai: Ai,
+  gatewayName: string,
+): {
   transform: TransformStream<Uint8Array, Uint8Array>;
   completion: Promise<AICompletionResult>;
 } {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
-  const state = { content: "", usage: null as SSEUsage | null };
+  let content = "";
   let buffer = "";
 
   let resolveCompletion!: (result: AICompletionResult) => void;
@@ -141,30 +110,32 @@ export function createUsageTransformStream(model: string): {
       // Pass the original chunk through to the client unchanged
       controller.enqueue(chunk);
 
-      // Parse for content and usage
+      // Parse for content
       buffer += decoder.decode(chunk, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      processLines(lines, state);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed) content += extractDeltaContent(trimmed);
+      }
     },
 
-    flush(controller) {
+    async flush(controller) {
       try {
         // Process any remaining buffered data
         if (buffer.trim()) {
-          processLines([buffer], state);
+          content += extractDeltaContent(buffer.trim());
         }
 
-        const tokensIn = state.usage?.prompt_tokens ?? 0;
-        const tokensOut = state.usage?.completion_tokens ?? 0;
-        const cost = calculateCost(model, tokensIn, tokensOut);
+        // Fetch authoritative billing data from AI Gateway
+        const { tokensIn, tokensOut, cost } = await fetchGatewayBilling(ai, gatewayName);
 
         // Append custom usage metadata event after the AI stream ends
         const metadata = JSON.stringify({ tokensIn, tokensOut, cost });
         const usageEvent = `event: usage\ndata: ${metadata}\n\n`;
         controller.enqueue(encoder.encode(usageEvent));
 
-        resolveCompletion({ content: state.content, tokensIn, tokensOut, cost });
+        resolveCompletion({ content, tokensIn, tokensOut, cost });
       } catch (err) {
         rejectCompletion(err);
       }
@@ -237,7 +208,7 @@ export async function streamAIChat(
     { gateway: { id: gatewayName } },
   )) as unknown as ReadableStream<Uint8Array>;
 
-  const { transform, completion: rawCompletion } = createUsageTransformStream(HARDCODED_MODEL);
+  const { transform, completion: rawCompletion } = createUsageTransformStream(ai, gatewayName);
   const clientStream = aiStream.pipeThrough(transform);
 
   const completion = rawCompletion.then((result) => {
