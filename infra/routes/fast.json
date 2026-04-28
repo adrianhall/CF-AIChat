@@ -1,0 +1,31 @@
+{
+  "name": "fast",
+  "elements": [
+    {
+      "id": "start",
+      "type": "start",
+      "outputs": {
+        "next": { "elementId": "model" }
+      }
+    },
+    {
+      "id": "model",
+      "type": "model",
+      "properties": {
+        "provider": "workers-ai",
+        "model": "@cf/zai-org/glm-4.7-flash",
+        "timeout": 60000,
+        "retries": 0
+      },
+      "outputs": {
+        "success": { "elementId": "end" },
+        "fallback": { "elementId": "end" }
+      }
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "outputs": {}
+    }
+  ]
+}

@@ -7,7 +7,6 @@ locals {
   account_id = lookup(local.env, "CLOUDFLARE_ACCOUNT_ID", "")
   prefix     = lookup(local.env, "RESOURCE_PREFIX", "aichat")
   tag        = lookup(local.env, "RESOURCE_TAG", "aichat")
-  routes     = jsondecode(file("${path.module}/routes.json"))
 }
 
 resource "cloudflare_worker" "aichat" {
@@ -39,41 +38,4 @@ resource "cloudflare_ai_gateway" "aichat" {
   rate_limiting_interval     = 0
   rate_limiting_limit        = 0
   logpush                    = false
-}
-
-resource "cloudflare_ai_gateway_dynamic_routing" "routes" {
-  for_each   = local.routes
-  account_id = local.account_id
-  gateway_id = cloudflare_ai_gateway.aichat.id
-  name       = each.key
-
-  elements = [
-    {
-      id   = "start"
-      type = "start"
-      outputs = {
-        next = {
-          element_id = "model"
-        }
-      }
-    },
-    {
-      id   = "model"
-      type = "model"
-      properties = {
-        ai_gateway_dynamic_routing_provider = each.value.provider
-        model                               = each.value.model
-      }
-      outputs = {
-        success = {
-          element_id = "end"
-        }
-      }
-    },
-    {
-      id      = "end"
-      type    = "end"
-      outputs = {}
-    }
-  ]
 }

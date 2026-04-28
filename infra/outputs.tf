@@ -20,13 +20,3 @@ output "ai_gateway" {
     id = cloudflare_ai_gateway.aichat.id
   }
 }
-
-output "dynamic_routes" {
-  description = "Dynamic routes created on the AI Gateway."
-  value = {
-    for name, route in cloudflare_ai_gateway_dynamic_routing.routes : name => {
-      id   = route.id
-      name = route.name
-    }
-  }
-}

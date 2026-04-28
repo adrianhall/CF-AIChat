@@ -4,26 +4,29 @@ Infrastructure for the AI Chat demo is managed with Terraform v1.14+ and the Clo
 
 ## Prerequisites
 
-- Node.js
-- pnpm
+- Node.js v22+
+- pnpm v10.33+
 - Terraform v1.14+
 
 ## Setup
 
-1. Copy `.env.example` to `.env`.
-2. Update `.env` with your Cloudflare API token, account ID, and workers.dev subdomain.
-3. Install dependencies with `pnpm install`.
-4. Run `pnpm run deploy:infra`.
+Create a Cloudflare API token with the following `Account` permissions:
 
-The deploy script validates the `.env` file, verifies the API token when possible, initializes Terraform on first run, and then applies the infrastructure in `infra/`.
+- `Workers Scripts : Edit`
+- `D1 : Edit`
+- `AI Gateway : Edit`
+
+```bash
+cp .env.example .env
+
+# Edit .env, copy your Cloudflare API token and set your account ID and workers.dev subdomain
+
+pnpm install
+pnpm run deploy
+```
 
 ## Teardown
 
-Run `pnpm run teardown:infra`.
+Run `pnpm run teardown`.
 
 This performs the same validation/init step before destroying the Terraform-managed infrastructure.
-
-## Notes
-
-- The Terraform working files in `infra/` are intentionally ignored, including `.terraform.lock.hcl`, to keep the demo distribution lightweight.
-- The same `.env` file is used by the helper scripts today and can be reused by Wrangler later.

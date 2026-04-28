@@ -4,10 +4,13 @@
   "description": "An AI Chat System",
   "private": true,
   "scripts": {
+    "deploy": "run-s deploy:infra",
     "format": "run-p format:*",
+    "teardown": "run-s teardown:infra",
     "format:infra": "dotenv -- terraform -chdir=infra fmt",
     "predeploy:infra": "node scripts/validate-infra.mjs",
     "deploy:infra": "dotenv -- terraform -chdir=infra apply -auto-approve",
+    "postdeploy:infra": "node scripts/sync-routes.mjs",
     "preteardown:infra": "node scripts/validate-infra.mjs",
     "teardown:infra": "dotenv -- terraform -chdir=infra destroy"
   },

@@ -7,14 +7,13 @@ settings:
 importers:
 
   .:
-    dependencies:
-      dotenv-cli:
-        specifier: ^11.0.0
-        version: 11.0.0
     devDependencies:
       dotenv:
         specifier: ^16.6.1
         version: 16.6.1
+      dotenv-cli:
+        specifier: ^11.0.0
+        version: 11.0.0
       npm-run-all2:
         specifier: ^8.0.4
         version: 8.0.4
