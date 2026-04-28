@@ -10,6 +10,10 @@
   // Worker entry point
   "main": "src/worker.ts",
 
+  // Hosted on workers.dev; no preview URLs needed.
+  "workers_dev": true,
+  "preview_urls": false,
+
   // Static asset configuration for the React SPA.
   // Only /api/* requests are routed through the Worker; everything else
   // is served directly from static assets.
@@ -31,7 +35,8 @@
 
   // Workers AI binding (standard)
   "ai": {
-    "binding": "AI"
+    "binding": "AI",
+    "remote": true
   },
 
   // Environment variables — AI_GATEWAY_NAME replaced from Terraform output (ai_gateway).
