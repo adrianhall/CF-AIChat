@@ -5,7 +5,26 @@ import { generateUlid, isValidUlid, ANONYMOUS_USER_ID } from "../lib/ulid";
 import { BadRequestError, NotFoundError } from "./errors";
 import { buildPaginatedResponse, resolvePage, PAGE_SIZE } from "./pagination";
 
-const VALID_MODELS = ["dynamic/fast", "dynamic/normal", "dynamic/max"];
+export const VALID_MODELS = ["dynamic/fast", "dynamic/normal", "dynamic/max"];
+
+/** Returns true when the value is a present, non-empty string. */
+export function isValidTitle(value: unknown): boolean {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/** Returns true when the value is one of the allowed model identifiers. */
+export function isValidModel(value: unknown): boolean {
+  return typeof value === "string" && VALID_MODELS.includes(value);
+}
+
+function validateChatBody(body: Record<string, unknown>) {
+  if (body.title !== undefined && !isValidTitle(body.title)) {
+    throw new BadRequestError("title must be a non-empty string");
+  }
+  if (body.model !== undefined && !isValidModel(body.model)) {
+    throw new BadRequestError(`model must be one of: ${VALID_MODELS.join(", ")}`);
+  }
+}
 
 const chatsRouter = new Hono<AppEnv>();
 
@@ -14,12 +33,7 @@ chatsRouter.post("/", async (c) => {
   const repo = new ChatRepository(c.get("db"));
   const body = await c.req.json().catch(() => ({}));
 
-  if (body.title !== undefined && (typeof body.title !== "string" || body.title.trim() === "")) {
-    throw new BadRequestError("title must be a non-empty string");
-  }
-  if (body.model !== undefined && !VALID_MODELS.includes(body.model)) {
-    throw new BadRequestError(`model must be one of: ${VALID_MODELS.join(", ")}`);
-  }
+  validateChatBody(body);
 
   const id = generateUlid();
   const chat = await repo.create({
@@ -46,12 +60,7 @@ chatsRouter.put("/:id", async (c) => {
   const repo = new ChatRepository(c.get("db"));
   const body = await c.req.json().catch(() => ({}));
 
-  if (body.title !== undefined && (typeof body.title !== "string" || body.title.trim() === "")) {
-    throw new BadRequestError("title must be a non-empty string");
-  }
-  if (body.model !== undefined && !VALID_MODELS.includes(body.model)) {
-    throw new BadRequestError(`model must be one of: ${VALID_MODELS.join(", ")}`);
-  }
+  validateChatBody(body);
 
   const { chat, created } = await repo.upsert(id, {
     id,

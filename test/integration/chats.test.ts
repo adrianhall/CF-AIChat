@@ -112,6 +112,28 @@ describe("Chat API", () => {
       expect(body.title).toBe("Updated");
     });
 
+    it("rejects empty title", async () => {
+      const id = generateUlid();
+      const res = await request(`/api/chats/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "" }),
+      });
+
+      expect(res.status).toBe(400);
+    });
+
+    it("rejects invalid model", async () => {
+      const id = generateUlid();
+      const res = await request(`/api/chats/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "gpt-4" }),
+      });
+
+      expect(res.status).toBe(400);
+    });
+
     it("rejects invalid ULID", async () => {
       const res = await request("/api/chats/not-a-ulid", {
         method: "PUT",
