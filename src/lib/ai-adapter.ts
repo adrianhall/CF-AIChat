@@ -80,6 +80,13 @@ function extractDeltaContent(line: string): string {
  * Emits a structured log for every call to aid debugging of zero-cost issues.
  * Returns zeros on any failure so callers never reject.
  */
+/** Delays for gateway log retry attempts (ms). */
+const BILLING_RETRY_DELAYS = [300, 600];
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function fetchGatewayBilling(
   ai: Ai,
   gatewayName: string,
@@ -87,59 +94,101 @@ export async function fetchGatewayBilling(
 ): Promise<{ tokensIn: number; tokensOut: number; cost: number }> {
   const zeros = { tokensIn: 0, tokensOut: 0, cost: 0 };
 
-  try {
-    const logId = ai.aiGatewayLogId;
-    if (!logId) {
+  const logId = ai.aiGatewayLogId;
+  if (!logId) {
+    console.log(
+      JSON.stringify({
+        event: "gateway_billing",
+        chatId: ctx.chatId,
+        messageId: ctx.messageId,
+        gatewayLogId: null,
+        status: "no_log_id",
+        message: "[AI Billing] No gateway log ID available on AI instance; cannot fetch billing data",
+      }),
+    );
+    return zeros;
+  }
+
+  const gateway = ai.gateway(gatewayName);
+  let lastError: unknown;
+
+  // The gateway log may not be queryable immediately after the stream ends.
+  // Retry with short delays to handle this propagation lag.
+  for (let attempt = 0; attempt <= BILLING_RETRY_DELAYS.length; attempt++) {
+    if (attempt > 0) {
+      await delay(BILLING_RETRY_DELAYS[attempt - 1]);
+    }
+
+    try {
+      const log = await gateway.getLog(logId);
+
+      const result = {
+        tokensIn: log.tokens_in ?? 0,
+        tokensOut: log.tokens_out ?? 0,
+        cost: log.cost ?? 0,
+      };
+
+      const allZero = result.tokensIn === 0 && result.tokensOut === 0 && result.cost === 0;
+
       console.log(
         JSON.stringify({
           event: "gateway_billing",
           chatId: ctx.chatId,
           messageId: ctx.messageId,
-          gatewayLogId: null,
-          status: "no_log_id",
+          gatewayLogId: logId,
+          model: log.model,
+          provider: log.provider,
+          cached: log.cached,
+          tokensIn: log.tokens_in,
+          tokensOut: log.tokens_out,
+          cost: log.cost,
+          duration: log.duration,
+          status: "ok",
+          attempt,
+          ...(allZero && { allZero: true, rawLog: JSON.parse(JSON.stringify(log)) }),
+          message: `[AI Billing] Billing attempt ${attempt}: in: ${log.tokens_in}, out: ${log.tokens_out}, cost $${log.cost}`
         }),
       );
-      return zeros;
+
+      return result;
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+
+      // Only retry on "not found" — other errors are unlikely to resolve
+      if (!msg.toLowerCase().includes("not found")) {
+        console.log(
+          JSON.stringify({
+            event: "gateway_billing",
+            chatId: ctx.chatId,
+            messageId: ctx.messageId,
+            gatewayLogId: logId,
+            status: "error",
+            error: msg,
+            attempt,
+            message: `[AI Billing] Error fetching gateway log (not retrying): ${msg}`
+          }),
+        );
+        return zeros;
+      }
     }
-
-    const log = await ai.gateway(gatewayName).getLog(logId);
-
-    const result = {
-      tokensIn: log.tokens_in ?? 0,
-      tokensOut: log.tokens_out ?? 0,
-      cost: log.cost ?? 0,
-    };
-
-    console.log(
-      JSON.stringify({
-        event: "gateway_billing",
-        chatId: ctx.chatId,
-        messageId: ctx.messageId,
-        gatewayLogId: logId,
-        model: log.model,
-        provider: log.provider,
-        cached: log.cached,
-        tokensIn: log.tokens_in,
-        tokensOut: log.tokens_out,
-        cost: log.cost,
-        duration: log.duration,
-        status: "ok",
-      }),
-    );
-
-    return result;
-  } catch (err) {
-    console.log(
-      JSON.stringify({
-        event: "gateway_billing",
-        chatId: ctx.chatId,
-        messageId: ctx.messageId,
-        status: "error",
-        error: err instanceof Error ? err.message : String(err),
-      }),
-    );
-    return zeros;
   }
+
+  // All retries exhausted
+  console.log(
+    JSON.stringify({
+      event: "gateway_billing",
+      chatId: ctx.chatId,
+      messageId: ctx.messageId,
+      gatewayLogId: logId,
+      status: "error",
+      error: lastError instanceof Error ? lastError.message : String(lastError),
+      attempt: BILLING_RETRY_DELAYS.length,
+      retriesExhausted: true,
+      message: `[AI Billing] Failed to fetch gateway log after ${BILLING_RETRY_DELAYS.length} attempts`
+    }),
+  );
+  return zeros;
 }
 
 /**
