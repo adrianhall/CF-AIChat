@@ -6,6 +6,7 @@ import {
   chatModelAdapter,
   setResolveChatId,
   setUsageCallback,
+  setTitleCallback,
 } from "../../../src/app/lib/chat-adapter";
 import type { ThreadMessage } from "@assistant-ui/react";
 
@@ -78,6 +79,24 @@ describe("parseUsageData", () => {
     const json = JSON.stringify({ tokensIn: 10, tokensOut: 20 });
     const result = parseUsageData(`data: ${json}`);
     expect(result).toEqual({ tokensIn: 10, tokensOut: 20, cost: 0 });
+  });
+
+  it("includes title when present in usage data", () => {
+    const json = JSON.stringify({ tokensIn: 42, tokensOut: 128, cost: 0.003, title: "My Title" });
+    const result = parseUsageData(`data: ${json}`);
+    expect(result).toEqual({ tokensIn: 42, tokensOut: 128, cost: 0.003, title: "My Title" });
+  });
+
+  it("omits title when not present in usage data", () => {
+    const json = JSON.stringify({ tokensIn: 10, tokensOut: 20, cost: 0.001 });
+    const result = parseUsageData(`data: ${json}`);
+    expect(result).not.toHaveProperty("title");
+  });
+
+  it("omits title when it is not a string", () => {
+    const json = JSON.stringify({ tokensIn: 10, tokensOut: 20, cost: 0.001, title: 123 });
+    const result = parseUsageData(`data: ${json}`);
+    expect(result).not.toHaveProperty("title");
   });
 });
 
@@ -365,6 +384,67 @@ describe("chatModelAdapter", () => {
     expect(receivedUsage!.usage.tokensIn).toBe(42);
     expect(receivedUsage!.usage.tokensOut).toBe(128);
     expect(receivedUsage!.usage.cost).toBe(0.00187);
+  });
+
+  it("fires title callback when usage event contains a title", async () => {
+    const sseEvents = [
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: null }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`,
+      "data: [DONE]\n\n",
+      `event: usage\ndata: ${JSON.stringify({ tokensIn: 42, tokensOut: 128, cost: 0.003, title: "Test Title" })}\n\n`,
+    ];
+
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(makeSSEResponse(sseEvents));
+
+    let receivedTitle: { chatId: string; title: string } | null = null;
+    setTitleCallback((chatId, title) => {
+      receivedTitle = { chatId, title };
+    });
+    setUsageCallback(() => {}); // set a no-op so it doesn't error
+
+    const gen = chatModelAdapter.run!({
+      messages: [makeMessage("Hello")],
+      abortSignal: new AbortController().signal,
+      context: {} as never,
+      runConfig: {},
+    });
+
+    for await (const _ of gen as AsyncIterable<unknown>) {
+      // consume
+    }
+
+    expect(receivedTitle).not.toBeNull();
+    expect(receivedTitle!.chatId).toBe("chat-123");
+    expect(receivedTitle!.title).toBe("Test Title");
+  });
+
+  it("does not fire title callback when usage event has no title", async () => {
+    const sseEvents = [
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: null }] })}\n\n`,
+      "data: [DONE]\n\n",
+      `event: usage\ndata: ${JSON.stringify({ tokensIn: 10, tokensOut: 20, cost: 0.001 })}\n\n`,
+    ];
+
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(makeSSEResponse(sseEvents));
+
+    let titleCalled = false;
+    setTitleCallback(() => {
+      titleCalled = true;
+    });
+    setUsageCallback(() => {});
+
+    const gen = chatModelAdapter.run!({
+      messages: [makeMessage("Hello")],
+      abortSignal: new AbortController().signal,
+      context: {} as never,
+      runConfig: {},
+    });
+
+    for await (const _ of gen as AsyncIterable<unknown>) {
+      // consume
+    }
+
+    expect(titleCalled).toBe(false);
   });
 
   it("ignores usage event when no callback is set", async () => {

@@ -4,7 +4,10 @@ import {
   streamAIChat,
   createUsageTransformStream,
   fetchGatewayBilling,
+  generateTitle,
   HARDCODED_MODEL,
+  TITLE_MODEL,
+  TITLE_SYSTEM_PROMPT,
   type ChatMessage,
   type BillingContext,
 } from "../../../src/lib/ai-adapter";
@@ -250,6 +253,95 @@ describe("ai-adapter", () => {
     });
   });
 
+  describe("generateTitle", () => {
+    it("returns a cleaned title from the AI model", async () => {
+      const mockAi = {
+        run: vi.fn().mockResolvedValue({ response: '"My Chat Title"' }),
+        aiGatewayLogId: "title-log-id",
+        gateway: vi.fn().mockReturnValue({
+          getLog: vi.fn().mockResolvedValue({
+            tokens_in: 10,
+            tokens_out: 5,
+            cost: 0.0001,
+          }),
+        }),
+      } as unknown as Ai;
+
+      const result = await generateTitle(mockAi, "test-gw", "Hello world", TEST_CTX);
+
+      expect(result.title).toBe("My Chat Title");
+      expect(result.tokensIn).toBe(10);
+      expect(result.tokensOut).toBe(5);
+      expect(result.cost).toBe(0.0001);
+      expect(mockAi.run).toHaveBeenCalledWith(
+        TITLE_MODEL,
+        expect.objectContaining({
+          messages: expect.arrayContaining([
+            expect.objectContaining({ role: "system", content: TITLE_SYSTEM_PROMPT }),
+            expect.objectContaining({ role: "user", content: "Hello world" }),
+          ]),
+          stream: false,
+        }),
+        { gateway: { id: "test-gw" } },
+      );
+    });
+
+    it("returns fallback on AI error", async () => {
+      const mockAi = {
+        run: vi.fn().mockRejectedValue(new Error("AI failed")),
+        aiGatewayLogId: undefined,
+        gateway: vi.fn(),
+      } as unknown as Ai;
+
+      const result = await generateTitle(mockAi, "test-gw", "Hello", TEST_CTX);
+
+      expect(result.title).toBe("New Chat");
+      expect(result.tokensIn).toBe(0);
+      expect(result.tokensOut).toBe(0);
+      expect(result.cost).toBe(0);
+    });
+
+    it("returns fallback when AI returns empty response", async () => {
+      const mockAi = {
+        run: vi.fn().mockResolvedValue({ response: "" }),
+        aiGatewayLogId: "log-id",
+        gateway: vi.fn().mockReturnValue({
+          getLog: vi.fn().mockResolvedValue({ tokens_in: 5, tokens_out: 2, cost: 0.00005 }),
+        }),
+      } as unknown as Ai;
+
+      const result = await generateTitle(mockAi, "test-gw", "Hello", TEST_CTX);
+
+      expect(result.title).toBe("New Chat");
+    });
+
+    it("strips surrounding quotes from the title", async () => {
+      const mockAi = {
+        run: vi.fn().mockResolvedValue({ response: "'Quoted Title'" }),
+        aiGatewayLogId: "log-id",
+        gateway: vi.fn().mockReturnValue({
+          getLog: vi.fn().mockResolvedValue({ tokens_in: 5, tokens_out: 3, cost: 0.00005 }),
+        }),
+      } as unknown as Ai;
+
+      const result = await generateTitle(mockAi, "test-gw", "Hello", TEST_CTX);
+
+      expect(result.title).toBe("Quoted Title");
+    });
+
+    it("returns fallback when AI returns non-Error exception", async () => {
+      const mockAi = {
+        run: vi.fn().mockRejectedValue("string error"),
+        aiGatewayLogId: undefined,
+        gateway: vi.fn(),
+      } as unknown as Ai;
+
+      const result = await generateTitle(mockAi, "test-gw", "Hello", TEST_CTX);
+
+      expect(result.title).toBe("New Chat");
+    });
+  });
+
   describe("createUsageTransformStream", () => {
     it("passes through SSE events unchanged", async () => {
       const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 10, tokens_out: 20, cost: 0.001 });
@@ -323,6 +415,53 @@ describe("ai-adapter", () => {
 
       expect(result.content).toBe("buffered");
       expect(result.tokensIn).toBe(20);
+    });
+
+    it("generates title and aggregates cost when titleConfig is provided", async () => {
+      // ai.run() is only called by generateTitle() inside the flush handler;
+      // the main SSE stream is piped in from outside.
+      const mockAi = {
+        run: vi.fn().mockResolvedValueOnce({ response: "Generated Title" }),
+        aiGatewayLogId: "mock-log-id",
+        gateway: vi.fn().mockReturnValue({
+          getLog: vi.fn().mockResolvedValue({
+            tokens_in: 10,
+            tokens_out: 20,
+            cost: 0.001,
+          }),
+        }),
+      } as unknown as Ai;
+
+      const input = makeStream([deltaLine("hi"), DONE_LINE]);
+      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw", TEST_CTX, {
+        userMessage: "Hello",
+      });
+
+      const output = await drainStream(input.pipeThrough(transform));
+      const result = await completion;
+
+      // Costs aggregated: main (10+20+0.001) + title (10+20+0.001)
+      expect(result.tokensIn).toBe(20);
+      expect(result.tokensOut).toBe(40);
+      expect(result.cost).toBe(0.002);
+      expect(result.title).toBe("Generated Title");
+
+      // Title should appear in the usage metadata event
+      expect(output).toContain('"title":"Generated Title"');
+    });
+
+    it("does not generate title when titleConfig is omitted", async () => {
+      const mockAi = createMockAiBinding(makeStream([]), { tokens_in: 10, tokens_out: 20, cost: 0.001 });
+      const input = makeStream([deltaLine("hi"), DONE_LINE]);
+      const { transform, completion } = createUsageTransformStream(mockAi, "test-gw", TEST_CTX);
+
+      const output = await drainStream(input.pipeThrough(transform));
+      const result = await completion;
+
+      expect(result.title).toBeUndefined();
+      expect(output).not.toContain('"title"');
+      // ai.run should only be called for main response billing, not for title
+      expect(mockAi.run).not.toHaveBeenCalled();
     });
   });
 
@@ -447,6 +586,38 @@ describe("ai-adapter", () => {
       await expect(
         streamAIChat(mockAI, "gw", "dynamic/fast", sampleMessages, TEST_CTX),
       ).rejects.toThrow("AI service unavailable");
+    });
+
+    it("generates title when titleConfig is provided", async () => {
+      const mockAI = {
+        run: vi.fn()
+          .mockResolvedValueOnce(makeStream([deltaLine("text"), DONE_LINE]))
+          .mockResolvedValueOnce({ response: "A Title" }),
+        aiGatewayLogId: "mock-log-id",
+        gateway: vi.fn().mockReturnValue({
+          getLog: vi.fn().mockResolvedValue({
+            tokens_in: 10,
+            tokens_out: 20,
+            cost: 0.001,
+          }),
+        }),
+      } as unknown as Ai;
+
+      const { stream, completion } = await streamAIChat(
+        mockAI,
+        "gw",
+        "dynamic/fast",
+        sampleMessages,
+        TEST_CTX,
+        { userMessage: "Hello" },
+      );
+
+      const output = await drainStream(stream);
+      const result = await completion;
+
+      expect(result.title).toBe("A Title");
+      expect(output).toContain('"title":"A Title"');
+      expect(mockAI.run).toHaveBeenCalledTimes(2);
     });
 
     it("passes full message history to ai.run", async () => {

@@ -53,6 +53,7 @@ export const ChatThread: FC = () => {
       </ThreadPrimitive.Empty>
 
       <AuiIf condition={(s) => s.thread.isEmpty === false}>
+        <ChatTitleBar />
         <ChatStatsBar />
         <ThreadPrimitive.Viewport className="flex grow flex-col overflow-y-scroll pt-4">
           <ThreadPrimitive.Messages components={{ Message: ChatMessage }} />
@@ -68,6 +69,22 @@ export const ChatThread: FC = () => {
         </div>
       </AuiIf>
     </ThreadPrimitive.Root>
+  );
+};
+
+export const ChatTitleBar: FC = () => {
+  const title = useAuiState((s) => s.threadListItem.title);
+  const displayTitle = title && title !== "New Chat" ? title : null;
+
+  if (!displayTitle) return null;
+
+  return (
+    <div
+      data-testid="chat-title-bar"
+      className="flex items-center justify-center border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2 text-sm font-medium text-[var(--color-text)]"
+    >
+      {displayTitle}
+    </div>
   );
 };
 

@@ -6,6 +6,8 @@ export interface UsageData {
   tokensIn: number;
   tokensOut: number;
   cost: number;
+  /** AI-generated title, present only on the first message of a chat. */
+  title?: string;
 }
 
 /**
@@ -40,6 +42,7 @@ export function parseUsageData(line: string): UsageData | null {
         tokensIn: parsed.tokensIn,
         tokensOut: parsed.tokensOut,
         cost: parsed.cost ?? 0,
+        ...(typeof parsed.title === "string" ? { title: parsed.title } : {}),
       };
     }
     return null;
@@ -112,6 +115,19 @@ let _onUsage: UsageCallback | null = null;
 /** Called by the UsageProvider to inject the usage callback. */
 export function setUsageCallback(fn: UsageCallback) {
   _onUsage = fn;
+}
+
+/**
+ * Callback to publish a generated title after the first message stream completes.
+ * Set via `setTitleCallback()`.
+ */
+type TitleCallback = (chatId: string, title: string) => void;
+
+let _onTitle: TitleCallback | null = null;
+
+/** Register the callback that fires when a title is received from backend metadata. */
+export function setTitleCallback(fn: TitleCallback) {
+  _onTitle = fn;
 }
 
 /**
@@ -227,6 +243,11 @@ export const chatModelAdapter: ChatModelAdapter = {
     // Notify the usage store if we received billing data
     if (usageData && _onUsage) {
       _onUsage(chatId, usageData);
+    }
+
+    // Notify title listener if the backend generated a title
+    if (usageData?.title && _onTitle) {
+      _onTitle(chatId, usageData.title);
     }
   },
 };

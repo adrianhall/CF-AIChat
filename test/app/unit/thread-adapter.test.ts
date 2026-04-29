@@ -308,65 +308,50 @@ describe("threadListAdapter", () => {
   });
 
   describe("generateTitle", () => {
-    it("generates title from first user message", async () => {
-      const messages = [
-        {
-          id: "m1",
-          role: "user" as const,
-          content: [{ type: "text" as const, text: "What is the weather today?" }],
-          createdAt: new Date(),
-          status: { type: "complete" as const },
-        },
-      ];
+    it("fetches the AI-generated title from the backend", async () => {
+      vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+        Response.json({ ...sampleChat, title: "AI Generated Title" }),
+      );
 
-      const stream = await threadListAdapter.generateTitle("chat-1", messages as never);
-      // The stream should be an AssistantStream - just verify it resolves
+      const stream = await threadListAdapter.generateTitle("chat-1", [] as never);
+      expect(stream).toBeDefined();
+      expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledWith(
+        "/api/chats/chat-1",
+        undefined,
+      );
+    });
+
+    it("returns 'New Chat' when backend title is 'New Chat'", async () => {
+      vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+        Response.json({ ...sampleChat, title: "New Chat" }),
+      );
+
+      const stream = await threadListAdapter.generateTitle("chat-1", [] as never);
       expect(stream).toBeDefined();
     });
 
-    it("truncates long titles", async () => {
-      const longText = "A".repeat(100);
-      const messages = [
-        {
-          id: "m1",
-          role: "user" as const,
-          content: [{ type: "text" as const, text: longText }],
-          createdAt: new Date(),
-          status: { type: "complete" as const },
-        },
-      ];
+    it("returns 'New Chat' when backend returns empty title", async () => {
+      vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+        Response.json({ ...sampleChat, title: "" }),
+      );
 
-      const stream = await threadListAdapter.generateTitle("chat-1", messages as never);
+      const stream = await threadListAdapter.generateTitle("chat-1", [] as never);
       expect(stream).toBeDefined();
     });
 
-    it("returns 'New Chat' when no user messages", async () => {
-      const messages = [
-        {
-          id: "m1",
-          role: "assistant" as const,
-          content: [{ type: "text" as const, text: "Hello" }],
-          createdAt: new Date(),
-          status: { type: "complete" as const },
-        },
-      ];
+    it("returns 'New Chat' when fetch fails", async () => {
+      vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+        new Response("Error", { status: 500 }),
+      );
 
-      const stream = await threadListAdapter.generateTitle("chat-1", messages as never);
+      const stream = await threadListAdapter.generateTitle("chat-1", [] as never);
       expect(stream).toBeDefined();
     });
 
-    it("returns 'New Chat' when user message is empty", async () => {
-      const messages = [
-        {
-          id: "m1",
-          role: "user" as const,
-          content: [],
-          createdAt: new Date(),
-          status: { type: "complete" as const },
-        },
-      ];
+    it("returns 'New Chat' when fetch throws", async () => {
+      vi.mocked(globalThis.fetch).mockRejectedValueOnce(new Error("Network error"));
 
-      const stream = await threadListAdapter.generateTitle("chat-1", messages as never);
+      const stream = await threadListAdapter.generateTitle("chat-1", [] as never);
       expect(stream).toBeDefined();
     });
   });

@@ -20,6 +20,8 @@ export interface AICompletionResult {
   tokensIn: number;
   tokensOut: number;
   cost: number;
+  /** AI-generated title, present only on the first message of a chat. */
+  title?: string;
 }
 
 /** Returned by streamAIChat: a stream for the client and a promise for post-processing. */
@@ -38,6 +40,21 @@ export interface BillingContext {
 
 /** The model to use for all AI calls (dynamic routing deferred to a later phase). */
 export const HARDCODED_MODEL = "@cf/zai-org/glm-4.7-flash";
+
+/** The model used specifically for generating chat titles. */
+export const TITLE_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+
+/** System prompt for the title-generation call. */
+export const TITLE_SYSTEM_PROMPT =
+  "Generate a short, descriptive title (maximum 6 words) for a conversation that starts with the following message. Return ONLY the title text, nothing else. Do not wrap it in quotes.";
+
+/** User prompt template for title generation. {{MESSAGE}} is replaced at runtime. */
+export const TITLE_USER_PROMPT_TEMPLATE = "{{MESSAGE}}";
+
+/** Optional config passed through to trigger title generation on the first message. */
+export interface TitleConfig {
+  userMessage: string;
+}
 
 /**
  * Extract delta content from a single SSE data line.
@@ -126,6 +143,62 @@ export async function fetchGatewayBilling(
 }
 
 /**
+ * Generate a concise chat title using a fast AI model.
+ *
+ * Calls the title model with a system + user prompt derived from the first
+ * user message, fetches billing, and returns the cleaned title with cost data.
+ * Returns a fallback title on any failure so callers never reject.
+ */
+export async function generateTitle(
+  ai: Ai,
+  gatewayName: string,
+  userMessage: string,
+  ctx: BillingContext,
+): Promise<{ title: string; tokensIn: number; tokensOut: number; cost: number }> {
+  const fallback = { title: "New Chat", tokensIn: 0, tokensOut: 0, cost: 0 };
+
+  try {
+    const messages: ChatMessage[] = [
+      { role: "system", content: TITLE_SYSTEM_PROMPT },
+      { role: "user", content: TITLE_USER_PROMPT_TEMPLATE.replace("{{MESSAGE}}", userMessage) },
+    ];
+
+    const result = (await ai.run(
+      TITLE_MODEL as Parameters<typeof ai.run>[0],
+      { messages, stream: false },
+      { gateway: { id: gatewayName } },
+    )) as unknown as { response: string };
+
+    const raw = (result?.response ?? "").trim().replace(/^["']|["']$/g, "");
+    const title = raw || "New Chat";
+
+    const billing = await fetchGatewayBilling(ai, gatewayName, ctx);
+
+    console.log(
+      JSON.stringify({
+        event: "title_generated",
+        chatId: ctx.chatId,
+        title,
+        tokensIn: billing.tokensIn,
+        tokensOut: billing.tokensOut,
+        cost: billing.cost,
+      }),
+    );
+
+    return { title, ...billing };
+  } catch (err) {
+    console.log(
+      JSON.stringify({
+        event: "title_generation_error",
+        chatId: ctx.chatId,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return fallback;
+  }
+}
+
+/**
  * Create a TransformStream that passes SSE events through to the client
  * while collecting the response text. After the upstream ends, it fetches
  * billing data from the AI Gateway log and appends a custom `event: usage`
@@ -134,12 +207,14 @@ export async function fetchGatewayBilling(
  * @param ai           The Workers AI binding (needed for gateway log access)
  * @param gatewayName  AI Gateway name
  * @param ctx          Billing context for structured logging
+ * @param titleConfig  When provided, generates a title after the main stream ends
  * @returns The transform stream and a promise that resolves with the full result.
  */
 export function createUsageTransformStream(
   ai: Ai,
   gatewayName: string,
   ctx: BillingContext,
+  titleConfig?: TitleConfig,
 ): {
   transform: TransformStream<Uint8Array, Uint8Array>;
   completion: Promise<AICompletionResult>;
@@ -180,14 +255,29 @@ export function createUsageTransformStream(
         }
 
         // Fetch authoritative billing data from AI Gateway
-        const { tokensIn, tokensOut, cost } = await fetchGatewayBilling(ai, gatewayName, ctx);
+        let { tokensIn, tokensOut, cost } = await fetchGatewayBilling(ai, gatewayName, ctx);
+
+        // Generate a title on the first message and aggregate its cost
+        let title: string | undefined;
+        if (titleConfig) {
+          const titleResult = await generateTitle(ai, gatewayName, titleConfig.userMessage, ctx);
+          title = titleResult.title;
+          tokensIn += titleResult.tokensIn;
+          tokensOut += titleResult.tokensOut;
+          cost += titleResult.cost;
+        }
 
         // Append custom usage metadata event after the AI stream ends
-        const metadata = JSON.stringify({ tokensIn, tokensOut, cost });
+        const metadata = JSON.stringify({
+          tokensIn,
+          tokensOut,
+          cost,
+          ...(title ? { title } : {}),
+        });
         const usageEvent = `event: usage\ndata: ${metadata}\n\n`;
         controller.enqueue(encoder.encode(usageEvent));
 
-        resolveCompletion({ content, tokensIn, tokensOut, cost });
+        resolveCompletion({ content, tokensIn, tokensOut, cost, title });
       } catch (err) {
         rejectCompletion(err);
       }
@@ -241,6 +331,7 @@ export async function collectSSEContent(stream: ReadableStream<Uint8Array>): Pro
  * @param _model      Requested model (ignored; hardcoded for this phase)
  * @param messages    Full conversation history
  * @param ctx         Billing context (chatId + messageId) for structured logging
+ * @param titleConfig When provided, generates a title after the main stream ends
  * @returns SSE stream for the client + completion promise for post-processing
  */
 export async function streamAIChat(
@@ -249,6 +340,7 @@ export async function streamAIChat(
   _model: string,
   messages: ChatMessage[],
   ctx: BillingContext,
+  titleConfig?: TitleConfig,
 ): Promise<AIStreamResult> {
   console.log(
     `[AI] Calling ${HARDCODED_MODEL} via gateway "${gatewayName}" with ${messages.length} messages`,
@@ -262,7 +354,12 @@ export async function streamAIChat(
     { gateway: { id: gatewayName } },
   )) as unknown as ReadableStream<Uint8Array>;
 
-  const { transform, completion: rawCompletion } = createUsageTransformStream(ai, gatewayName, ctx);
+  const { transform, completion: rawCompletion } = createUsageTransformStream(
+    ai,
+    gatewayName,
+    ctx,
+    titleConfig,
+  );
   const clientStream = aiStream.pipeThrough(transform);
 
   const completion = rawCompletion.then((result) => {

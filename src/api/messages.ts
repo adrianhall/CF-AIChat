@@ -46,6 +46,10 @@ messagesRouter.post("/", async (c) => {
     content: m.content,
   }));
 
+  // Generate a title on the very first message of the chat
+  const isFirstMessage = allMessages.length === 1;
+  const titleConfig = isFirstMessage ? { userMessage: body.content } : undefined;
+
   // 3. Call AI adapter — returns SSE stream + completion promise
   const assistantMessageId = generateUlid();
   const { stream, completion } = await streamAIChat(
@@ -54,9 +58,10 @@ messagesRouter.post("/", async (c) => {
     chat.model,
     chatMessages,
     { chatId, messageId: assistantMessageId },
+    titleConfig,
   );
 
-  // 4. Persist assistant message after stream completes
+  // 4. Persist assistant message (and title when generated) after stream completes
   const persistAssistant = completion.then(async (result) => {
     await messageRepo.create({
       id: assistantMessageId,
@@ -67,6 +72,10 @@ messagesRouter.post("/", async (c) => {
       tokensOut: result.tokensOut,
       cost: result.cost,
     });
+
+    if (result.title) {
+      await chatRepo.update(chatId, { title: result.title });
+    }
   });
 
   // Keep worker alive for persistence even after response is sent

@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { createDb } from "../../src/db";
 import { chats, messages } from "../../src/db/schema";
 import { generateUlid } from "../../src/lib/ulid";
-import { HARDCODED_MODEL } from "../../src/lib/ai-adapter";
+import { HARDCODED_MODEL, TITLE_MODEL } from "../../src/lib/ai-adapter";
 import app from "../../src/worker";
 
 // ---------------------------------------------------------------------------
@@ -11,6 +11,7 @@ import app from "../../src/worker";
 // ---------------------------------------------------------------------------
 
 const MOCK_RESPONSE = "This is a mock AI response for testing";
+const MOCK_TITLE = "Mock Chat Title";
 /** Authoritative billing data returned by the mock AI Gateway log. */
 const MOCK_BILLING = { tokens_in: 42, tokens_out: 128, cost: 0.00030252 };
 
@@ -51,7 +52,13 @@ function createMockAIStream(text: string): ReadableStream<Uint8Array> {
 }
 
 const mockAI = {
-  run: vi.fn(() => Promise.resolve(createMockAIStream(MOCK_RESPONSE))),
+  run: vi.fn((_model: string, input: Record<string, unknown>) => {
+    if (input.stream) {
+      return Promise.resolve(createMockAIStream(MOCK_RESPONSE));
+    }
+    // Non-streaming call (title generation)
+    return Promise.resolve({ response: MOCK_TITLE });
+  }),
   aiGatewayLogId: "mock-log-id",
   gateway: vi.fn().mockReturnValue({
     getLog: vi.fn().mockResolvedValue({
@@ -204,20 +211,25 @@ describe("Messages API", () => {
       expect(firstChunk.choices[0].finish_reason).toBeNull();
 
       // Custom usage event should be present at the end of the stream
+      // On the first message, title generation billing is aggregated
       const usageEvent = rawEvents.find((s) => s.startsWith("event: usage"));
       expect(usageEvent).toBeDefined();
       const usageDataLine = usageEvent!.split("\n").find((l) => l.startsWith("data: "));
       const usageData = JSON.parse(usageDataLine!.replace(/^data: /, ""));
-      expect(usageData.tokensIn).toBe(MOCK_BILLING.tokens_in);
-      expect(usageData.tokensOut).toBe(MOCK_BILLING.tokens_out);
-      expect(usageData.cost).toBe(MOCK_BILLING.cost);
+      expect(usageData.tokensIn).toBe(MOCK_BILLING.tokens_in * 2);
+      expect(usageData.tokensOut).toBe(MOCK_BILLING.tokens_out * 2);
+      expect(usageData.cost).toBe(MOCK_BILLING.cost * 2);
+      expect(usageData.title).toBe(MOCK_TITLE);
     });
 
     it("calls AI with the correct model and gateway", async () => {
       const chatId = await createChat();
       await postMessage(chatId, "Hello");
 
-      expect(mockAI.run).toHaveBeenCalledTimes(1);
+      // First message triggers both the main chat call and title generation
+      expect(mockAI.run).toHaveBeenCalledTimes(2);
+
+      // First call: main streaming chat completion
       const [model, input, options] = mockAI.run.mock.calls[0];
       expect(model).toBe(HARDCODED_MODEL);
       expect(input.stream).toBe(true);
@@ -227,6 +239,18 @@ describe("Messages API", () => {
         ]),
       );
       expect(options).toEqual({ gateway: { id: "test-aigw" } });
+
+      // Second call: non-streaming title generation
+      const [titleModel, titleInput, titleOptions] = mockAI.run.mock.calls[1];
+      expect(titleModel).toBe(TITLE_MODEL);
+      expect(titleInput.stream).toBe(false);
+      expect(titleInput.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ role: "system" }),
+          expect.objectContaining({ role: "user" }),
+        ]),
+      );
+      expect(titleOptions).toEqual({ gateway: { id: "test-aigw" } });
     });
 
     it("returns 404 for non-existent chat", async () => {
@@ -276,10 +300,39 @@ describe("Messages API", () => {
       expect(body.data[0].content).toBe("Test message");
       expect(body.data[1].role).toBe("assistant");
       expect(body.data[1].content).toBe(MOCK_RESPONSE);
-      // Authoritative billing data from AI Gateway log
-      expect(body.data[1].tokensIn).toBe(MOCK_BILLING.tokens_in);
-      expect(body.data[1].tokensOut).toBe(MOCK_BILLING.tokens_out);
-      expect(body.data[1].cost).toBe(MOCK_BILLING.cost);
+      // First message billing includes title generation cost
+      expect(body.data[1].tokensIn).toBe(MOCK_BILLING.tokens_in * 2);
+      expect(body.data[1].tokensOut).toBe(MOCK_BILLING.tokens_out * 2);
+      expect(body.data[1].cost).toBe(MOCK_BILLING.cost * 2);
+
+      // Verify title is persisted on the chat
+      const chatRes = await request(`/api/chats/${chatId}`);
+      const chat = await chatRes.json();
+      expect(chat.title).toBe(MOCK_TITLE);
+    });
+
+    it("does not generate title on subsequent messages", async () => {
+      const chatId = await createChat();
+
+      // First message — triggers title generation (2 ai.run calls)
+      await postMessage(chatId, "Hello");
+      mockAI.run.mockClear();
+
+      // Second message — should NOT trigger title generation (1 ai.run call)
+      const text = await postMessage(chatId, "Follow up");
+
+      expect(mockAI.run).toHaveBeenCalledTimes(1);
+      const [model] = mockAI.run.mock.calls[0];
+      expect(model).toBe(HARDCODED_MODEL);
+
+      // Usage data should reflect only the main response billing
+      const usageEvent = text.split("\n\n").find((s: string) => s.startsWith("event: usage"));
+      expect(usageEvent).toBeDefined();
+      const usageDataLine = usageEvent!.split("\n").find((l: string) => l.startsWith("data: "));
+      const usageData = JSON.parse(usageDataLine!.replace(/^data: /, ""));
+      expect(usageData.tokensIn).toBe(MOCK_BILLING.tokens_in);
+      expect(usageData.tokensOut).toBe(MOCK_BILLING.tokens_out);
+      expect(usageData.title).toBeUndefined();
     });
 
     it("includes conversation history in AI call", async () => {

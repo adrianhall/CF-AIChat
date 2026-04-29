@@ -192,11 +192,20 @@ export const threadListAdapter: RemoteThreadListAdapter = {
     };
   },
 
-  async generateTitle(_remoteId, messages) {
-    const firstUser = messages.find((m) => m.role === "user");
-    const textParts = firstUser?.content.filter((p) => p.type === "text") ?? [];
-    const text = textParts.map((p) => p.text).join(" ");
-    const title = text.length > 60 ? text.slice(0, 57) + "..." : text || "New Chat";
+  async generateTitle(remoteId) {
+    let title = "New Chat";
+
+    try {
+      const res = await apiFetch(`/api/chats/${remoteId}`);
+      if (res.ok) {
+        const chat: ApiChat = await res.json();
+        if (chat.title && chat.title !== "New Chat") {
+          title = chat.title;
+        }
+      }
+    } catch {
+      // Fall back to "New Chat" on any error
+    }
 
     return createAssistantStream(async (controller) => {
       controller.appendText(title);
