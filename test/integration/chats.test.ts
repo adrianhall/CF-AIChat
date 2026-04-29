@@ -1,12 +1,32 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { env } from "cloudflare:test";
 import { createDb } from "../../src/db";
-import { chats, messages } from "../../src/db/schema";
-import { generateUlid, ANONYMOUS_USER_ID } from "../../src/lib/ulid";
+import { chats, messages, users } from "../../src/db/schema";
+import { generateUlid } from "../../src/lib/ulid";
 import app from "../../src/worker";
 
+const TEST_EMAIL = "testuser@example.com";
+const AUTH_HEADER = "Cf-Access-Authenticated-User-Email";
+
 function request(path: string, init?: RequestInit) {
-  return app.fetch(new Request(`http://localhost${path}`, init), env);
+  const headers = new Headers(init?.headers);
+  if (!headers.has(AUTH_HEADER)) {
+    headers.set(AUTH_HEADER, TEST_EMAIL);
+  }
+  return app.fetch(
+    new Request(`http://localhost${path}`, { ...init, headers }),
+    env,
+  );
+}
+
+/** Make a request as a different user. */
+function requestAs(email: string, path: string, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  headers.set(AUTH_HEADER, email);
+  return app.fetch(
+    new Request(`http://localhost${path}`, { ...init, headers }),
+    env,
+  );
 }
 
 describe("Chat API", () => {
@@ -14,6 +34,7 @@ describe("Chat API", () => {
     const db = createDb(env.DB);
     await db.delete(messages);
     await db.delete(chats);
+    await db.delete(users);
   });
 
   describe("POST /api/chats", () => {
@@ -143,6 +164,25 @@ describe("Chat API", () => {
 
       expect(res.status).toBe(400);
     });
+
+    it("returns 403 when another user tries to update the chat", async () => {
+      // Create as default user
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Owner's Chat" }),
+      });
+      const created = await createRes.json();
+
+      // Try to update as different user
+      const res = await requestAs("other@example.com", `/api/chats/${created.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Hijacked" }),
+      });
+
+      expect(res.status).toBe(403);
+    });
   });
 
   describe("GET /api/chats", () => {
@@ -222,6 +262,34 @@ describe("Chat API", () => {
       const res = await request("/api/chats?page=abc");
       expect(res.status).toBe(400);
     });
+
+    it("only returns chats for the authenticated user", async () => {
+      // Create chats as default user
+      await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "User A Chat" }),
+      });
+
+      // Create chats as different user
+      await requestAs("other@example.com", "/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "User B Chat" }),
+      });
+
+      // Default user should only see their own chat
+      const res = await request("/api/chats");
+      const body = await res.json();
+      expect(body.data).toHaveLength(1);
+      expect(body.data[0].title).toBe("User A Chat");
+
+      // Other user should only see their own chat
+      const resB = await requestAs("other@example.com", "/api/chats");
+      const bodyB = await resB.json();
+      expect(bodyB.data).toHaveLength(1);
+      expect(bodyB.data[0].title).toBe("User B Chat");
+    });
   });
 
   describe("GET /api/chats/:id", () => {
@@ -245,6 +313,18 @@ describe("Chat API", () => {
       const body = await res.json();
       expect(body.type).toBe("about:blank");
       expect(body.status).toBe(404);
+    });
+
+    it("returns 403 when another user tries to access the chat", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Private Chat" }),
+      });
+      const created = await createRes.json();
+
+      const res = await requestAs("other@example.com", `/api/chats/${created.id}`);
+      expect(res.status).toBe(403);
     });
   });
 
@@ -413,6 +493,23 @@ describe("Chat API", () => {
       const body = await res.json();
       expect(body.updatedAt).not.toBe(created.updatedAt);
     });
+
+    it("returns 403 when another user tries to update the chat", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Owner Only" }),
+      });
+      const created = await createRes.json();
+
+      const res = await requestAs("other@example.com", `/api/chats/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Hijacked" }),
+      });
+
+      expect(res.status).toBe(403);
+    });
   });
 
   describe("DELETE /api/chats/:id", () => {
@@ -439,6 +536,21 @@ describe("Chat API", () => {
         method: "DELETE",
       });
       expect(res.status).toBe(404);
+    });
+
+    it("returns 403 when another user tries to delete the chat", async () => {
+      const createRes = await request("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const created = await createRes.json();
+
+      const res = await requestAs("other@example.com", `/api/chats/${created.id}`, {
+        method: "DELETE",
+      });
+
+      expect(res.status).toBe(403);
     });
   });
 
@@ -519,6 +631,12 @@ describe("Chat API", () => {
     it("returns 404 for non-existent chat", async () => {
       const res = await request(`/api/chats/${generateUlid()}/stats`);
       expect(res.status).toBe(404);
+    });
+
+    it("returns 403 when another user tries to access stats", async () => {
+      const chatId = await createChatWithId();
+      const res = await requestAs("other@example.com", `/api/chats/${chatId}/stats`);
+      expect(res.status).toBe(403);
     });
   });
 });

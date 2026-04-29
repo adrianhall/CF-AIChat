@@ -3,17 +3,20 @@ import type { AppEnv } from "./index";
 import { ChatRepository } from "../repositories/chat";
 import { MessageRepository } from "../repositories/message";
 import { generateUlid } from "../lib/ulid";
-import { BadRequestError, NotFoundError } from "./errors";
+import { BadRequestError, ForbiddenError, NotFoundError } from "./errors";
 import { buildPaginatedResponse, resolvePage, PAGE_SIZE } from "./pagination";
 import { streamAIChat, type ChatMessage } from "../lib/ai-adapter";
 
 const messagesRouter = new Hono<AppEnv>();
 
-/** Helper: ensure the parent chat exists */
-async function requireChat(chatRepo: ChatRepository, chatId: string) {
+/** Helper: ensure the parent chat exists and belongs to the given user */
+async function requireChat(chatRepo: ChatRepository, chatId: string, userId: string) {
   const chat = await chatRepo.findById(chatId);
   if (!chat) {
     throw new NotFoundError(`Chat with id '${chatId}' does not exist`);
+  }
+  if (chat.userId !== userId) {
+    throw new ForbiddenError("You do not have access to this chat");
   }
   return chat;
 }
@@ -24,7 +27,7 @@ messagesRouter.post("/", async (c) => {
   const chatRepo = new ChatRepository(c.get("db"));
   const messageRepo = new MessageRepository(c.get("db"));
 
-  const chat = await requireChat(chatRepo, chatId);
+  const chat = await requireChat(chatRepo, chatId, c.get("user").id);
 
   const body = await c.req.json().catch(() => ({}));
   if (!body.content || typeof body.content !== "string" || body.content.trim() === "") {
@@ -97,7 +100,7 @@ messagesRouter.get("/", async (c) => {
   const chatRepo = new ChatRepository(c.get("db"));
   const messageRepo = new MessageRepository(c.get("db"));
 
-  await requireChat(chatRepo, chatId);
+  await requireChat(chatRepo, chatId, c.get("user").id);
 
   const totalItems = await messageRepo.countByChatId(chatId);
   const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
@@ -119,7 +122,7 @@ messagesRouter.get("/:messageId", async (c) => {
   const chatRepo = new ChatRepository(c.get("db"));
   const messageRepo = new MessageRepository(c.get("db"));
 
-  await requireChat(chatRepo, chatId);
+  await requireChat(chatRepo, chatId, c.get("user").id);
 
   const message = await messageRepo.findById(chatId, messageId);
   if (!message) {

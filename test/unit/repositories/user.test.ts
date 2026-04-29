@@ -1,21 +1,51 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { env } from "cloudflare:test";
 import { createDb } from "../../../src/db";
 import { UserRepository } from "../../../src/repositories/user";
-import { ANONYMOUS_USER_ID } from "../../../src/lib/ulid";
+import { generateUlid } from "../../../src/lib/ulid";
+import { users } from "../../../src/db/schema";
 
 describe("UserRepository", () => {
   function getRepo() {
     return new UserRepository(createDb(env.DB));
   }
 
-  describe("findById", () => {
-    it("returns the seeded anonymous user", async () => {
+  beforeEach(async () => {
+    const db = createDb(env.DB);
+    await db.delete(users);
+  });
+
+  describe("create", () => {
+    it("creates a user with the given id and email", async () => {
       const repo = getRepo();
-      const user = await repo.findById(ANONYMOUS_USER_ID);
+      const id = generateUlid();
+      const user = await repo.create({ id, email: "alice@example.com" });
+
+      expect(user.id).toBe(id);
+      expect(user.email).toBe("alice@example.com");
+      expect(user.createdAt).toBeDefined();
+    });
+
+    it("rejects duplicate emails", async () => {
+      const repo = getRepo();
+      await repo.create({ id: generateUlid(), email: "dup@example.com" });
+
+      await expect(
+        repo.create({ id: generateUlid(), email: "dup@example.com" }),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe("findById", () => {
+    it("returns a user by id", async () => {
+      const repo = getRepo();
+      const id = generateUlid();
+      await repo.create({ id, email: "findme@example.com" });
+
+      const user = await repo.findById(id);
       expect(user).toBeDefined();
-      expect(user!.id).toBe(ANONYMOUS_USER_ID);
-      expect(user!.email).toBe("anonymous@localhost");
+      expect(user!.id).toBe(id);
+      expect(user!.email).toBe("findme@example.com");
     });
 
     it("returns undefined for non-existent id", async () => {
@@ -26,11 +56,14 @@ describe("UserRepository", () => {
   });
 
   describe("findByEmail", () => {
-    it("returns the seeded anonymous user by email", async () => {
+    it("returns a user by email", async () => {
       const repo = getRepo();
-      const user = await repo.findByEmail("anonymous@localhost");
+      const id = generateUlid();
+      await repo.create({ id, email: "byemail@example.com" });
+
+      const user = await repo.findByEmail("byemail@example.com");
       expect(user).toBeDefined();
-      expect(user!.id).toBe(ANONYMOUS_USER_ID);
+      expect(user!.id).toBe(id);
     });
 
     it("returns undefined for non-existent email", async () => {

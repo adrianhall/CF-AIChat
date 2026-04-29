@@ -103,7 +103,8 @@ export async function fetchGatewayBilling(
         messageId: ctx.messageId,
         gatewayLogId: null,
         status: "no_log_id",
-        message: "[AI Billing] No gateway log ID available on AI instance; cannot fetch billing data",
+        message:
+          "[AI Billing] No gateway log ID available on AI instance; cannot fetch billing data",
       }),
     );
     return zeros;
@@ -146,7 +147,7 @@ export async function fetchGatewayBilling(
           status: "ok",
           attempt,
           ...(allZero && { allZero: true, rawLog: JSON.parse(JSON.stringify(log)) }),
-          message: `[AI Billing] Billing attempt ${attempt}: in: ${log.tokens_in}, out: ${log.tokens_out}, cost $${log.cost}`
+          message: `[AI Billing] Billing attempt ${attempt}: in: ${log.tokens_in}, out: ${log.tokens_out}, cost $${log.cost}`,
         }),
       );
 
@@ -166,7 +167,7 @@ export async function fetchGatewayBilling(
             status: "error",
             error: msg,
             attempt,
-            message: `[AI Billing] Error fetching gateway log (not retrying): ${msg}`
+            message: `[AI Billing] Error fetching gateway log (not retrying): ${msg}`,
           }),
         );
         return zeros;
@@ -185,7 +186,7 @@ export async function fetchGatewayBilling(
       error: lastError instanceof Error ? lastError.message : String(lastError),
       attempt: BILLING_RETRY_DELAYS.length,
       retriesExhausted: true,
-      message: `[AI Billing] Failed to fetch gateway log after ${BILLING_RETRY_DELAYS.length} attempts`
+      message: `[AI Billing] Failed to fetch gateway log after ${BILLING_RETRY_DELAYS.length} attempts`,
     }),
   );
   return zeros;

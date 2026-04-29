@@ -1,10 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
 import { createDb } from "../../src/db";
-import { chats, messages } from "../../src/db/schema";
+import { chats, messages, users } from "../../src/db/schema";
 import { generateUlid } from "../../src/lib/ulid";
 import { HARDCODED_MODEL, TITLE_MODEL } from "../../src/lib/ai-adapter";
 import app from "../../src/worker";
+
+const TEST_EMAIL = "testuser@example.com";
+const AUTH_HEADER = "Cf-Access-Authenticated-User-Email";
 
 // ---------------------------------------------------------------------------
 // Mock AI helpers
@@ -97,7 +100,14 @@ const envWithAI = new Proxy(env, {
 
 /** Standard request — no AI binding needed (GET / DELETE / validation errors). */
 function request(path: string, init?: RequestInit) {
-  return app.fetch(new Request(`http://localhost${path}`, init), env);
+  const headers = new Headers(init?.headers);
+  if (!headers.has(AUTH_HEADER)) {
+    headers.set(AUTH_HEADER, TEST_EMAIL);
+  }
+  return app.fetch(
+    new Request(`http://localhost${path}`, { ...init, headers }),
+    env,
+  );
 }
 
 /**
@@ -114,13 +124,28 @@ function requestWithAI(path: string, init?: RequestInit) {
     passThroughOnException: () => {},
   } as unknown as ExecutionContext;
 
+  const headers = new Headers(init?.headers);
+  if (!headers.has(AUTH_HEADER)) {
+    headers.set(AUTH_HEADER, TEST_EMAIL);
+  }
+
   const response = app.fetch(
-    new Request(`http://localhost${path}`, init),
+    new Request(`http://localhost${path}`, { ...init, headers }),
     envWithAI as unknown as Env,
     ctx,
   );
 
   return { response, waitUntilPromises: promises };
+}
+
+/** Make a request as a different user. */
+function requestAs(email: string, path: string, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  headers.set(AUTH_HEADER, email);
+  return app.fetch(
+    new Request(`http://localhost${path}`, { ...init, headers }),
+    env,
+  );
 }
 
 async function createChat(title = "Test Chat"): Promise<string> {
@@ -161,6 +186,7 @@ describe("Messages API", () => {
     const db = createDb(env.DB);
     await db.delete(messages);
     await db.delete(chats);
+    await db.delete(users);
     mockAI.run.mockClear();
   });
 
@@ -358,6 +384,18 @@ describe("Messages API", () => {
         content: "Follow up",
       });
     });
+
+    it("returns 403 when another user posts to someone else's chat", async () => {
+      const chatId = await createChat();
+
+      const res = await requestAs("other@example.com", `/api/chats/${chatId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "Intruder" }),
+      });
+
+      expect(res.status).toBe(403);
+    });
   });
 
   describe("GET /api/chats/:chatId/messages", () => {
@@ -401,6 +439,12 @@ describe("Messages API", () => {
       const res = await request(`/api/chats/${chatId}/messages?page=abc`);
       expect(res.status).toBe(400);
     });
+
+    it("returns 403 when another user lists messages of someone else's chat", async () => {
+      const chatId = await createChat();
+      const res = await requestAs("other@example.com", `/api/chats/${chatId}/messages`);
+      expect(res.status).toBe(403);
+    });
   });
 
   describe("GET /api/chats/:chatId/messages/:messageId", () => {
@@ -437,6 +481,21 @@ describe("Messages API", () => {
         `/api/chats/${chatId}/messages/${generateUlid()}`,
       );
       expect(res.status).toBe(404);
+    });
+
+    it("returns 403 when another user accesses a message in someone else's chat", async () => {
+      const chatId = await createChat();
+      await postMessage(chatId, "Private message");
+
+      const listRes = await request(`/api/chats/${chatId}/messages`);
+      const listBody = await listRes.json();
+      const messageId = listBody.data[0].id;
+
+      const res = await requestAs(
+        "other@example.com",
+        `/api/chats/${chatId}/messages/${messageId}`,
+      );
+      expect(res.status).toBe(403);
     });
   });
 

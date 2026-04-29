@@ -7,6 +7,3 @@ export function generateUlid(): string {
 export function isValidUlid(value: string): boolean {
   return _isValid(value);
 }
-
-/** The anonymous user ID (26 zeros — a valid ULID). */
-export const ANONYMOUS_USER_ID = "00000000000000000000000000";

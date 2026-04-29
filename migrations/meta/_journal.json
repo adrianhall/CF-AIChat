@@ -8,6 +8,13 @@
       "when": 1777379649756,
       "tag": "0000_clever_gauntlet",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1777593600000,
+      "tag": "0001_remove_anonymous_user",
+      "breakpoints": true
     }
   ]
 }

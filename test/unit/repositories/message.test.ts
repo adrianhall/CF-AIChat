@@ -3,8 +3,9 @@ import { env } from "cloudflare:test";
 import { createDb } from "../../../src/db";
 import { ChatRepository } from "../../../src/repositories/chat";
 import { MessageRepository } from "../../../src/repositories/message";
-import { generateUlid, ANONYMOUS_USER_ID } from "../../../src/lib/ulid";
-import { chats, messages } from "../../../src/db/schema";
+import { UserRepository } from "../../../src/repositories/user";
+import { generateUlid } from "../../../src/lib/ulid";
+import { chats, messages, users } from "../../../src/db/schema";
 
 describe("MessageRepository", () => {
   let chatId: string;
@@ -25,12 +26,17 @@ describe("MessageRepository", () => {
     const db = getDb();
     await db.delete(messages);
     await db.delete(chats);
+    await db.delete(users);
 
-    // Create a chat for tests
+    // Seed a test user and chat
+    const testUserId = generateUlid();
+    const userRepo = new UserRepository(db);
+    await userRepo.create({ id: testUserId, email: "test@example.com" });
+
     chatId = generateUlid();
     await getChatRepo().create({
       id: chatId,
-      userId: ANONYMOUS_USER_ID,
+      userId: testUserId,
     });
   });
 

@@ -31,6 +31,18 @@ export class NotFoundError extends AppError {
   }
 }
 
+export class UnauthorizedError extends AppError {
+  constructor(detail: string) {
+    super(401, "Unauthorized", detail);
+  }
+}
+
+export class ForbiddenError extends AppError {
+  constructor(detail: string) {
+    super(403, "Forbidden", detail);
+  }
+}
+
 export class BadRequestError extends AppError {
   constructor(detail: string) {
     super(400, "Bad Request", detail);

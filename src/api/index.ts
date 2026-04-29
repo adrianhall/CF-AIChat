@@ -1,13 +1,16 @@
 import { Hono } from "hono";
 import { createDb, type Database } from "../db";
+import type { User } from "../db/schema";
 import { chatsRouter } from "./chats";
 import { messagesRouter } from "./messages";
 import { errorHandler } from "./errors";
+import { authMiddleware } from "./auth";
 
 export type AppEnv = {
   Bindings: Env;
   Variables: {
     db: Database;
+    user: User;
   };
 };
 
@@ -22,6 +25,9 @@ api.use("*", async (c, next) => {
   c.set("db", db);
   await next();
 });
+
+// Middleware: authenticate user via Cloudflare Access header
+api.use("*", authMiddleware);
 
 // Health check
 api.get("/health", (c) => {

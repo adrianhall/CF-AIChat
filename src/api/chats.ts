@@ -3,8 +3,8 @@ import type { AppEnv } from "./index";
 import { ChatRepository } from "../repositories/chat";
 import { MessageRepository } from "../repositories/message";
 import type { NewChat } from "../db/schema";
-import { generateUlid, isValidUlid, ANONYMOUS_USER_ID } from "../lib/ulid";
-import { BadRequestError, NotFoundError } from "./errors";
+import { generateUlid, isValidUlid } from "../lib/ulid";
+import { BadRequestError, ForbiddenError, NotFoundError } from "./errors";
 import { buildPaginatedResponse, resolvePage, PAGE_SIZE } from "./pagination";
 
 export const VALID_MODELS = ["dynamic/fast", "dynamic/normal", "dynamic/max"];
@@ -40,7 +40,7 @@ chatsRouter.post("/", async (c) => {
   const id = generateUlid();
   const chat = await repo.create({
     id,
-    userId: ANONYMOUS_USER_ID,
+    userId: c.get("user").id,
     title: body.title ?? undefined,
     model: body.model ?? undefined,
     hidden: body.hidden ?? undefined,
@@ -64,9 +64,17 @@ chatsRouter.put("/:id", async (c) => {
 
   validateChatBody(body);
 
+  const userId = c.get("user").id;
+
+  // If the chat already exists, verify ownership before updating
+  const existing = await repo.findById(id);
+  if (existing && existing.userId !== userId) {
+    throw new ForbiddenError("You do not have access to this chat");
+  }
+
   const { chat, created } = await repo.upsert(id, {
     id,
-    userId: ANONYMOUS_USER_ID,
+    userId,
     title: body.title ?? undefined,
     model: body.model ?? undefined,
     hidden: body.hidden ?? undefined,
@@ -82,11 +90,12 @@ chatsRouter.put("/:id", async (c) => {
 chatsRouter.get("/", async (c) => {
   const repo = new ChatRepository(c.get("db"));
   const includeHidden = c.req.query("include_hidden") === "true";
+  const userId = c.get("user").id;
 
   // Need total count first to resolve "last" page
   const totalItems = await repo.count({
     includeHidden,
-    userId: ANONYMOUS_USER_ID,
+    userId,
   });
   const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
   const page = resolvePage(c.req.query("page"), totalPages);
@@ -98,7 +107,7 @@ chatsRouter.get("/", async (c) => {
   const { data } = await repo.list({
     page,
     includeHidden,
-    userId: ANONYMOUS_USER_ID,
+    userId,
   });
 
   const extraParams = includeHidden ? { include_hidden: "true" } : undefined;
@@ -113,6 +122,9 @@ chatsRouter.get("/:id", async (c) => {
   if (!chat) {
     throw new NotFoundError(`Chat with id '${c.req.param("id")}' does not exist`);
   }
+  if (chat.userId !== c.get("user").id) {
+    throw new ForbiddenError("You do not have access to this chat");
+  }
   return c.json(chat);
 });
 
@@ -124,6 +136,9 @@ chatsRouter.patch("/:id", async (c) => {
   const existing = await repo.findById(id);
   if (!existing) {
     throw new NotFoundError(`Chat with id '${id}' does not exist`);
+  }
+  if (existing.userId !== c.get("user").id) {
+    throw new ForbiddenError("You do not have access to this chat");
   }
 
   const body = await c.req.json().catch(() => ({}));
@@ -153,6 +168,9 @@ chatsRouter.get("/:id/stats", async (c) => {
   if (!chat) {
     throw new NotFoundError(`Chat with id '${id}' does not exist`);
   }
+  if (chat.userId !== c.get("user").id) {
+    throw new ForbiddenError("You do not have access to this chat");
+  }
 
   const stats = await messageRepo.getStatsByChatId(id);
   return c.json(stats);
@@ -160,11 +178,18 @@ chatsRouter.get("/:id/stats", async (c) => {
 
 /** DELETE /api/chats/:id */
 chatsRouter.delete("/:id", async (c) => {
+  const id = c.req.param("id");
   const repo = new ChatRepository(c.get("db"));
-  const deleted = await repo.delete(c.req.param("id"));
-  if (!deleted) {
-    throw new NotFoundError(`Chat with id '${c.req.param("id")}' does not exist`);
+
+  const existing = await repo.findById(id);
+  if (!existing) {
+    throw new NotFoundError(`Chat with id '${id}' does not exist`);
   }
+  if (existing.userId !== c.get("user").id) {
+    throw new ForbiddenError("You do not have access to this chat");
+  }
+
+  await repo.delete(id);
   return c.body(null, 204);
 });
 
